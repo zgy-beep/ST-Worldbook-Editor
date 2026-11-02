@@ -23,6 +23,7 @@ test('settings migrate legacy fields while keeping existing ST values and unknow
   assert.equal(cfg.key,'current');assert.equal(cfg.style,'保留地名');assert.equal(cfg.temp,0.3);
   assert.equal(cfg.customFuture,true);assert.equal(cfg.unknownLegacy,7);
   assert.deepEqual(cfg.jbPre,[]);assert.deepEqual(cfg.jbPost,[]);assert.deepEqual(cfg.jbCustomPresets,[]);
+  assert.equal(cfg.aiScope,'cur','上次 AI 范围默认当前条目');
   for(const gone of ['jailbreak','jbHead','jbTail'])
     assert.equal(Object.prototype.hasOwnProperty.call(cfg,gone),false,`旧键 ${gone} 应已迁移并删除`);
   assert.deepEqual(f.store.other,{keep:true});assert.ok(f.saves>0);
@@ -125,4 +126,42 @@ test('host event api is exposed by runtime for the lifecycle layer (A1 boundary)
   assert.deepEqual(module.getHostEventApi(),{source,ready:'app_ready'});
   globalThis.SillyTavern={getContext:()=>({extensionSettings:{}})};
   assert.deepEqual(module.getHostEventApi(),{source:null,ready:'app_ready'});
+});
+
+test('getCharacterContext 只读取卡面公开字段并标注截断',async()=>{
+  const card={
+    name:'唐小康', description:'港务局职员', personality:'谨慎', scenario:'雨季',
+    first_mes:'你终于来了。', alternate_greetings:['备选开场','第二条备选'],
+  };
+  globalThis.SillyTavern={getContext:()=>({extensionSettings:{},characters:[card],characterId:0})};
+  const module=await import(`../src/runtime.js?case=${moduleId++}`);
+  const ctx=module.getCharacterContext();
+  assert.equal(ctx.name,'唐小康');
+  assert.equal(ctx.description,'港务局职员');
+  assert.equal(ctx.firstMessage,'你终于来了。');
+  assert.deepEqual(ctx.alternateGreetings,['备选开场','第二条备选']);
+  assert.equal(ctx.hasCard,true);
+  assert.equal(ctx.truncated,false);
+  // 不得把聊天记录等无关字段带出来
+  assert.deepEqual(Object.keys(ctx).sort(),
+    ['alternateGreetings','description','firstMessage','hasCard','name','personality','scenario','truncated']);
+
+  const long={name:'长卡',description:'字'.repeat(5000),alternate_greetings:Array.from({length:8},(_,i)=>`备选${i}`)};
+  globalThis.SillyTavern={getContext:()=>({extensionSettings:{},characters:[long],characterId:0})};
+  const longCtx=module.getCharacterContext();
+  assert.equal(longCtx.description.length,4000);
+  assert.equal(longCtx.truncated,true);
+  assert.equal(longCtx.alternateGreetings.length,6);
+});
+
+test('getCharacterContext 在无角色卡 / 无 context 时返回 null',async()=>{
+  globalThis.SillyTavern={getContext:()=>({extensionSettings:{}})};
+  const module=await import(`../src/runtime.js?case=${moduleId++}`);
+  assert.equal(module.getCharacterContext(),null);
+
+  globalThis.SillyTavern={getContext:()=>({extensionSettings:{},name2:'只给了名字'})};
+  const named=module.getCharacterContext();
+  assert.equal(named.name,'只给了名字');
+  assert.equal(named.hasCard,false);
+  assert.equal(named.description,'');
 });

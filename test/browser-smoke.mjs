@@ -138,7 +138,7 @@ input[type="checkbox"] {
 <div id="extensionsMenu"><button id="extensionsMenuButton">扩展菜单</button></div>
 <script src="/jquery.js"></script><script>
 window.saved = 0; window.calls = []; window.notices = []; window.listeners = new Map();
-window.invalidOnce = true; window.replyKind = 'batch'; window.failCall = 0;
+window.invalidOnce = true; window.replyKind = 'batch'; window.failCall = 0; window.refuseOnce = 0; window.serverErrorOnce = 0;
 window.settings = { unrelated: { keep: true } };
 window.toastr = Object.fromEntries(['info','error','warning','success'].map(k => [k, m => notices.push([k,m])]));
 window.eventBus = {
@@ -149,7 +149,11 @@ window.eventBus = {
 };
 window.SillyTavern = { getContext: () => ({
   extensionSettings: settings, saveSettingsDebounced: () => saved++,
-  eventSource: eventBus, eventTypes: { APP_READY: 'app_ready', APP_INITIALIZED: 'app_initialized' }
+  eventSource: eventBus, eventTypes: { APP_READY: 'app_ready', APP_INITIALIZED: 'app_initialized' },
+  // issue #1：审查可把角色卡与 greeting 作为只读来源
+  characters: [{ name: '唐小康', description: '港务局职员，负责潮汐港的调度。', personality: '谨慎',
+    scenario: '雨季的港口', first_mes: '你终于来了。', alternate_greetings: ['备选开场：雨还在下。'] }],
+  characterId: 0,
 }) };
 window.entries = [{uid:1,name:'港口',content:'潮汐港是一座繁忙的港口。',enabled:true,
   strategy:{type:'selective',keys:['潮汐港'],keys_secondary:{logic:'and_any',keys:[]}},
@@ -168,11 +172,31 @@ window.TavernHelper = {
   getCharWorldbookNames: () => ['验收世界书'], getChatWorldbookName: () => '验收世界书', getGlobalWorldbookNames: () => [],
   generateRaw: async cfg => { calls.push(structuredClone(cfg));
     if (failCall && calls.length === failCall) throw new Error('mock chunk failure');
+    if (window.serverErrorOnce > 0) { window.serverErrorOnce -= 1; throw new Error('Service Unavailable'); }
+    if (window.refuseOnce > 0) { window.refuseOnce -= 1; return '抱歉，我不能协助处理这个请求。'; }
     if (invalidOnce) {invalidOnce=false;return '这里是格式错误的说明文字';}
     if (replyKind==='keys') return JSON.stringify({keys:['海港','船舶']});
     if (replyKind==='fields') return JSON.stringify([{uid:1,name:'港口旧改',content:'潮汐港（AI 改写）'}]);
     if (replyKind==='conflict') return JSON.stringify([{uid:1,severity:'warn',issue:'时间线冲突（冒烟）',details:'与条目 2 的日期矛盾',fix_suggestion:'统一年份'}]);
     if (replyKind==='conflict-table') return ['| # | 类型 | 涉及条目/来源 | 严重程度 | 一句话摘要 |','|---|---|---|---|---|','| 1 | 状态冲突 | [0] 人物-唐小康 与 [2] 人物-何雅婷 | 致命 | 唐小康条目未提及秦明轩的存在，但何雅婷条目自己承认秦明轩占有过她。 |','| 2 | 关系冲突 | [0] 人物-唐小康 与 [2] 人物-何雅婷 | 中等 | 两人关系描述不一致。 |'].join('\\n');
+    if (replyKind==='audit') return JSON.stringify({
+      schema:'worldbook-audit/v1',
+      conflicts:[
+        {id:'1',type:'时间线冲突',severity:'致命',nature:'显性',summary:'建港年份矛盾',
+         sources:[{uid:1,name:'港口',quote:'潮汐港是一座繁忙的港口。'},{uid:100,name:'填充条目 1',quote:'第 1 条填充内容。'}],
+         conflict:'两条对同一建港事件的年份描述互斥。',resolution:'保留 A / 保留 B',fix_mode:'select_one',custom_fix_instruction:''},
+        {id:'2',type:'关系冲突',severity:'中等',nature:'潜在',summary:'人物关系描述不一致',
+         sources:[{uid:1,name:'港口',quote:'繁忙的港口'}],
+         conflict:'同一关系在不同条目里指向不同对象。',resolution:'需作者裁定',fix_mode:'manual'}
+      ],
+      wording:[{summary:'「繁忙」与「热闹」只是措辞不同',sources:[{uid:1,name:'港口',quote:'繁忙的港口'}]}],
+      pending:[{summary:'港口扩建年份',reason:'原文没有给出'}]
+    });
+    if (replyKind==='fix') return JSON.stringify([{uid:100,content:'第 1 条填充内容（已按 A 改写）。'}]);
+    if (replyKind==='toolcall') return {content:'',finish_reason:'tool_calls',
+      tool_calls:[{type:'function',function:{name:'game_content',arguments:'{"secret":"不应被当正文"}'}}]};
+    if (replyKind==='blocked') return 'blockReason: PROHIBITED_CONTENT blockReasonMessage: The prompt contains sensitive words that violate the policy.';
+    if (replyKind==='emptyarray') return '[]';
     if (replyKind==='text') return '港口的灯火沿着海岸延伸。';
     return '<think>先分析例子 [{"uid":999,"content":"忽略"}]</think>\\n结果如下：\\n' +
       '\u0060\u0060\u0060json\\n[{"uid":1,"content":"潮汐港是一座依海而建的繁忙港口。"}]\\n\u0060\u0060\u0060'; }
@@ -308,6 +332,29 @@ try {
   await page.evaluate(()=>{window.jbNode=document.querySelector('#wbe-jbpre .wbe-jbtext');});
 
   await page.locator('#wbe-tab-ai').click();
+  // P1：chip 的指令要写清「只改什么」，并顺手把「允许 AI 修改」切到同一组字段
+  await page.locator('[data-a=preset][data-i="2"]').click();
+  const chipState = await page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    return {
+      instr: q('[name=instr]').value,
+      content: q('[data-a=atgl][data-k=content]').getAttribute('aria-pressed'),
+      keys: q('[data-a=atgl][data-k=keys]').getAttribute('aria-pressed'),
+      moreHidden: document.querySelector('.wbe-morechips')?.hidden,
+      moreCount: document.querySelectorAll('.wbe-morechips [data-a=preset]').length,
+      primaryCount: document.querySelectorAll('#wbe-presets > [data-a=preset]').length,
+    };
+  });
+  assert.match(chipState.instr, /只改 keywords/, 'chip 指令必须写明只改哪个字段');
+  assert.equal(chipState.content, 'false', '「补关键词」应关掉内容字段，避免正文被改');
+  assert.equal(chipState.keys, 'true', '「补关键词」应打开关键词字段');
+  assert.equal(chipState.primaryCount, 4, '首屏只留 4 个高频 chip');
+  assert.ok(chipState.moreCount >= 6, '低频指令应收进「更多指令」');
+  assert.equal(chipState.moreHidden, true, '「更多指令」默认收起');
+  await page.locator('[data-a=morechips]').click();
+  assert.equal(await page.evaluate(() => document.querySelector('.wbe-morechips').hidden), false, '点开「更多指令」应展开');
+  await page.locator('[data-a=morechips]').click();
+  await page.locator('[data-a=preset][data-i="0"]').click();
   await page.locator('[name=instr]').fill('润色港口描述');
   await page.locator('[data-a=aigo]').click();
   await page.locator('[data-a=aiapply]').waitFor();
@@ -326,6 +373,52 @@ try {
   assert.ok(await page.evaluate(()=>calls[1].ordered_prompts.some(p=>p.content.includes('理解并接受'))));
   assert.ok(await page.evaluate(()=>calls[1].ordered_prompts.some(p=>p.content.includes('结尾重申'))));
   assert.ok(await page.locator('.wbe-card').count());
+
+  // 0.12.1：模型拒答必须被识别成「拒绝」并自动加固重试，不得报成「非法 JSON」
+  await page.evaluate(() => { calls.length = 0; window.refuseOnce = 1; window.notices.length = 0; replyKind = 'batch'; });
+  await page.locator('[data-a=aigo]').click();
+  await page.locator('[data-a=aiapply]').waitFor();
+  const refusalRetry = await page.evaluate(() => ({
+    calls: calls.length,
+    reinforce: calls[1].ordered_prompts.some(p => String(p.content).includes('【执行要求】')),
+    logs: (window.__wbeLog?.getEntries?.() || []).map(e => e.message),
+    toasts: [...document.querySelectorAll('.nvui-toast')].map(n => n.textContent || ''),
+  }));
+  assert.equal(refusalRetry.calls, 2, '拒答后必须自动重试一次');
+  assert.equal(refusalRetry.reinforce, true, '重试必须带加固消息');
+  assert.ok(refusalRetry.logs.includes('模型拒绝执行，追加加固指令重试'), '日志应记录拒答重试');
+  assert.equal(refusalRetry.toasts.some(t => /非法 JSON/.test(t)), false, '拒答不得报成格式错误');
+
+  // 0.12.1：文本任务（选区改写）同样识别拒答并加固重试
+  await page.locator('#wbe-tab-entries').click();
+  await page.locator('#wbe-items .wbe-row').first().click();
+  await page.evaluate(() => { calls.length = 0; window.refuseOnce = 1; replyKind = 'text'; });
+  await page.locator('[data-a=selai][data-i="0"]').click();
+  await page.locator('#wbe-selout .wbe-card').waitFor();
+  const textRetry = await page.evaluate(() => ({
+    calls: calls.length,
+    reinforce: calls[1].ordered_prompts.some(p => String(p.content).includes('【执行要求】')),
+    text: document.querySelector('#wbe-selout .wbe-card')?.textContent || '',
+  }));
+  assert.equal(textRetry.calls, 2, '文本任务拒答后必须重试一次');
+  assert.equal(textRetry.reinforce, true, '文本任务重试必须带加固消息');
+  assert.match(textRetry.text, /港口的灯火/, '重试成功后应显示正文结果而不是拒答');
+
+  // 0.12.2：上游 5xx / 429 / 超时属于瞬时失败，应退避重试而不是让整轮编辑报废
+  await page.locator('#wbe-items .wbe-row').first().click();
+  await page.evaluate(() => { calls.length = 0; window.serverErrorOnce = 1; replyKind = 'text'; });
+  await page.locator('[data-a=selai][data-i="0"]').click();
+  await page.locator('#wbe-selout .wbe-card').waitFor();
+  const transient = await page.evaluate(() => ({
+    calls: calls.length,
+    text: document.querySelector('#wbe-selout .wbe-card')?.textContent || '',
+    logs: (window.__wbeLog?.getEntries?.() || []).map(e => e.message),
+  }));
+  assert.equal(transient.calls, 2, '瞬时 5xx 后必须自动重试一次');
+  assert.match(transient.text, /港口的灯火/, '重试成功后应显示正文结果');
+  assert.ok(transient.logs.includes('上游接口瞬时失败，退避后重试'), '日志应记录瞬时失败重试');
+  await page.locator('[data-a=seldrop]').click();
+
   assert.equal(await page.evaluate(()=>entries[0].content),'潮汐港是一座繁忙的港口。');
 
   // G01：AI 冲突体检报告必须标明来源世界书与检查范围，且只对存在的 uid 提供跳转
@@ -358,6 +451,142 @@ try {
   assert.equal(tableReport.logWarn, true, '降级解析应写一条诊断日志');
   await page.evaluate(()=>{ replyKind='batch'; });
 
+  // issue #1：AI 审查是独立只读流程；报告可定位、可渲染汇总/逐项/措辞差异/待确认
+  // 0.12.4：审查区从工具页搬进 AI 页的「查冲突」模式，不再需要先跑到工具页
+  await page.locator('#wbe-tab-ai').click();
+  await page.locator('[data-a=aimode][data-k=audit]').click();
+  await page.locator('#wbe-ai-audit').waitFor();
+  assert.equal(await page.locator('#wbe-ai-edit').isHidden(), true, '审查模式下编辑区应隐藏');
+  await page.locator('#wbe-acc-audit .nvui-acc-head').click();
+  await page.evaluate(()=>{ replyKind='audit'; });
+  // 审查规则预设：切换模板替换文本，手工编辑后回到「自定义 / 当前规则」
+  const presetKeys = await page.evaluate(() => [...document.querySelectorAll('[name=auditpreset] option')]
+    .map(option => option.value));
+  assert.deepEqual(presetKeys, ['', 'general', 'timeline', 'character'], '应提供 3 套内置审查规则');
+  const promptBeforePreset = await page.inputValue('[name=auditprompt]');
+  await page.selectOption('[name=auditpreset]', 'timeline');
+  const promptAfterPreset = await page.inputValue('[name=auditprompt]');
+  assert.notEqual(promptAfterPreset, promptBeforePreset);
+  assert.match(promptAfterPreset, /时间线与年龄/);
+  await page.fill('[name=auditprompt]', promptAfterPreset + '\n补充：只看年龄。');
+  assert.equal(await page.inputValue('[name=auditpreset]'), '', '手工编辑规则后应回到自定义');
+  await page.selectOption('[name=auditpreset]', 'general');
+  await page.locator('#wbe-acc-audit').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(250);
+  await page.screenshot({path:resolve(root,'.test-output/audit-form.png')});
+  await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditgo]').click();
+  await page.locator('#wbe-audit-report .wbe-audit-tr').first().waitFor();
+  const auditView = await page.evaluate(() => ({
+    status: document.querySelector('#wbe-audit-status')?.textContent || '',
+    meta: document.querySelector('#wbe-audit-meta')?.textContent || '',
+    rows: document.querySelectorAll('#wbe-audit-report .wbe-audit-tr:not(.wbe-audit-th)').length,
+    cards: document.querySelectorAll('#wbe-audit-report [id^=wbe-audit-c-]').length,
+    fixButtons: document.querySelectorAll('#wbe-audit-report [data-a=auditfix]').length,
+    applyModify: [...document.querySelectorAll('#wbe-audit-report .nvui-btn')].filter(b => /应用修改/.test(b.textContent)).length,
+    quote: document.querySelector('#wbe-audit-report .wbe-audit-quote')?.textContent || '',
+    unverified: /引用未匹配原文/.test(document.querySelector('#wbe-audit-report')?.textContent || ''),
+    wording: /措辞差异（非矛盾）/.test(document.querySelector('#wbe-audit-report')?.textContent || ''),
+    pending: /待确认/.test(document.querySelector('#wbe-audit-report')?.textContent || ''),
+  }));
+  assert.match(auditView.status, /审查完成：发现 2 处矛盾/, '审查完成文案必须与「没有修改」区分');
+  assert.match(auditView.meta, /来源《验收世界书》/);
+  assert.match(auditView.meta, /送审 21 条/);
+  assert.match(auditView.meta, /含角色卡与 greeting/, '角色卡应作为审查来源被记录');
+  assert.equal(auditView.rows, 2, '汇总表应逐条列出冲突');
+  assert.equal(auditView.cards, 2, '每个冲突应展开为独立卡片');
+  assert.equal(auditView.fixButtons, 2, '可定位的冲突应提供「AI 修复此项」');
+  assert.equal(auditView.applyModify, 0, '只读审查不得出现「应用修改」按钮');
+  assert.match(auditView.quote, /潮汐港是一座繁忙的港口。/, '引用必须来自原文');
+  assert.equal(auditView.unverified, false, '逐字引用不应被误报为未匹配');
+  assert.equal(auditView.wording, true);
+  assert.equal(auditView.pending, true);
+  // 严重程度徽标必须真的可见（不能只剩一个圆点或被裁成 0 宽）
+  const auditBadges = await page.evaluate(() => [...document.querySelectorAll('#wbe-audit-c-1 .wbe-audit-head .nvui-badge')]
+    .map(badge => ({ text: (badge.textContent || '').trim(), width: badge.getBoundingClientRect().width })));
+  assert.deepEqual(auditBadges.map(badge => badge.text), ['致命', '时间线冲突', '显性']);
+  assert.ok(auditBadges.every(badge => badge.width > 20), '严重程度徽标宽度异常，文字可能被压掉');
+  // Kit 的 .nvui-btn / .nvui-spinner 有 display，busy 态必须靠业务 [hidden] 规则收起
+  assert.equal(await page.locator('[data-a=auditstop]').isVisible(), false, '非审查中不应显示取消按钮');
+  assert.equal(await page.locator('#wbe-audit-spin').isVisible(), false, '非审查中不应显示 spinner');
+  await page.locator('#wbe-audit-report').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(250);
+  await page.screenshot({path:resolve(root,'.test-output/audit-report.png')});
+
+  // 从冲突项发起修复：方向由用户选择，结果进 Diff，确认前不写书
+  await page.evaluate(()=>{ replyKind='fix'; });
+  await page.locator('#wbe-audit-report [data-a=auditfix]').first().click();
+  await page.locator('#wbe-audit-report .wbe-audit-fixbox').waitFor();
+  await page.locator('#wbe-audit-report [data-a=auditfixdir][data-d=keep_a]').click();
+  await page.locator('#wbe-audit-report [data-a=auditfixgo]').click();
+  await page.locator('#wbe-audit-fix .wbe-card').first().waitFor();
+  const fixPreview = await page.evaluate(() => ({
+    diff: /已按 A 改写/.test(document.querySelector('#wbe-audit-fix')?.textContent || ''),
+    content: entries.find(e => e.uid === 100).content,
+    hasApply: !!document.querySelector('[data-a=auditapply]'),
+  }));
+  assert.equal(fixPreview.diff, true, '修复建议必须进入 Diff 预览');
+  assert.equal(fixPreview.hasApply, true);
+  assert.equal(fixPreview.content, '第 1 条填充内容。 条填充内容。 条填充内容。 条填充内容。', 'Diff 确认前世界书不得发生写入');
+  await page.locator('[data-a=auditapply]').click();
+  await page.waitForFunction(() => entries.find(e => e.uid === 100)?.content.includes('已按 A 改写'));
+  const auditApplied = await page.evaluate(() => ({
+    fixGone: !document.querySelector('#wbe-audit-fix'),
+    status: document.querySelector('#wbe-audit-status')?.textContent || '',
+    stale: /审查结果已失效/.test(document.querySelector('#wbe-audit-report')?.textContent || ''),
+  }));
+  assert.equal(auditApplied.fixGone, true, '应用后应清理修复状态');
+  assert.match(auditApplied.status, /修复已应用/);
+  assert.equal(auditApplied.stale, true, '条目已变更，报告应标记失效');
+
+  // tool_calls 空文本：必须明确报错，绝不显示「没有给出任何修改」
+  await page.evaluate(()=>{ replyKind='toolcall'; window.notices.length = 0; });
+  await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditgo]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.nvui-toast')]
+    .some(node => /工具调用/.test(node.textContent || '')));
+  const toolCallView = await page.evaluate(() => ({
+    toasts: [...document.querySelectorAll('.nvui-toast')].map(node => node.textContent || ''),
+    body: document.body.textContent || '',
+    emptyWarn: (window.__wbeLog?.getEntries?.() || []).some(entry => entry.message === 'AI 返回空文本'
+      && entry.detail?.finish === 'tool_calls'),
+  }));
+  assert.ok(toolCallView.toasts.some(text => /上游仅返回工具调用/.test(text)), 'tool_calls 空文本应给出明确错误');
+  assert.equal(/没有给出任何修改/.test(toolCallView.body), false, '不得把空文本解释为「没有给出任何修改」');
+  assert.equal(toolCallView.emptyWarn, true, '诊断日志应记录 finish_reason 而不记录工具参数');
+
+  // 上游内容审核拦截：必须明确说「内容审核」，不能误报成「非法 JSON」
+  await page.evaluate(()=>{ replyKind='blocked'; window.notices.length = 0; });
+  await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditgo]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.nvui-toast')]
+    .some(node => /内容审核拦截/.test(node.textContent || '')));
+  const blockedView = await page.evaluate(() => ({
+    toasts: [...document.querySelectorAll('.nvui-toast')].map(node => node.textContent || ''),
+    invalidJSON: (window.__wbeLog?.getEntries?.() || []).some(entry => /不是有效 JSON/.test(entry.message)),
+    warned: (window.__wbeLog?.getEntries?.() || []).some(entry => entry.message === '上游内容审核拦截'),
+  }));
+  assert.ok(blockedView.toasts.some(text => /内容审核拦截/.test(text)), '内容审核拦截应给出明确提示');
+  assert.equal(blockedView.invalidJSON, false, '内容审核拦截不应被误报为非法 JSON');
+  assert.equal(blockedView.warned, true, '内容审核拦截应写一条 warn 日志（只记 reason code）');
+
+  // 多选修复：只允许「由 AI 改写」与「自定义指令」，不提供保留 A/B
+  await page.evaluate(()=>{ replyKind='audit'; });
+  await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditgo]').click();
+  await page.locator('#wbe-audit-report .wbe-audit-tr').first().waitFor();
+  await page.evaluate(() => document.querySelectorAll('#wbe-audit-report .audit-sel')[0].click());
+  await page.waitForFunction(() => /修复所选（1）/.test(document.querySelector('#wbe-audit-report')?.textContent || ''));
+  await page.evaluate(() => document.querySelectorAll('#wbe-audit-report .audit-sel')[1].click());
+  await page.waitForFunction(() => /修复所选（2）/.test(document.querySelector('#wbe-audit-report')?.textContent || ''));
+  await page.locator('[data-a=auditfixsel]').click();
+  const multiDirections = await page.evaluate(() => [...document.querySelectorAll('#wbe-audit-report .wbe-audit-fixbox [data-a=auditfixdir]')]
+    .map(button => button.getAttribute('data-d')).sort());
+  assert.deepEqual(multiDirections, ['custom', 'rewrite'], '多选修复不应提供保留 A/B（语义只对单一冲突成立）');
+  await page.locator('[data-a=auditclear]').click();
+  await page.locator('#wbe-acc-audit .nvui-acc-head').click();
+  // 模式切回「改条目」并回到工具页：后续用例依赖编辑区与触发测试面板可见
+  await page.locator('[data-a=aimode][data-k=edit]').click();
+  assert.equal(await page.locator('#wbe-ai-edit').isHidden(), false, '切回改条目应恢复编辑区');
+  await page.locator('#wbe-tab-tool').click();
+  await page.evaluate(()=>{ replyKind='batch'; });
+
   // §9.1 A2：触发测试命中行可点击跳转
   await page.locator('[name=probe]').fill('潮汐港的船只进出港口');
   await page.locator('#wbe-hits .wbe-hitrow').first().waitFor();
@@ -388,7 +617,7 @@ try {
   assert.match(await page.locator('#wbe-acc-help').textContent(), /三步上手/);
   assert.match(await page.locator('#wbe-acc-help').textContent(), /术语/);
   assert.equal(await page.locator('#wbe-acc-help .wbe-step').count(), 3, '三步上手应为 3 条列表项');
-  assert.equal(await page.locator('#wbe-acc-help .wbe-kbd-desc').count(), 5, '快捷键应有 5 行');
+  assert.equal(await page.locator('#wbe-acc-help .wbe-kbd-desc').count(), 6, '快捷键应有 6 行');
   const helpColumns = await page.evaluate(() => {
     const grid = document.querySelector('#wbe-acc-help .wbe-kbd-grid');
     return grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0;
@@ -408,7 +637,7 @@ try {
     });
     log.error('日志冒烟-error', new Error('smoke-boom'));
     window.dispatchEvent(new ErrorEvent('error', { message: '日志冒烟-未捕获', error: new Error('uncaught-boom') }));
-    return { count: log.getEntries().length, text: log.exportText({ env: { 扩展版本: '0.11.2' } }) };
+    return { count: log.getEntries().length, text: log.exportText({ env: { 扩展版本: '0.12.0' } }) };
   });
   assert.ok(logProbe.count >= 5, `诊断日志应包含生命周期日志，实际 ${logProbe.count} 条`);
   assert.match(logProbe.text, /日志冒烟-未捕获/);
@@ -469,7 +698,7 @@ try {
   assert.ok(saved.optionTexts.includes(customName), '名称应按字面文本显示');
   assert.equal(saved.imgCount, 0, '预设名称不得被当成 HTML 解析');
   assert.equal(saved.xss, undefined, '预设名称不得执行脚本');
-  assert.equal(saved.builtinCount, 8, '内置预设应为 8 个');
+  assert.equal(saved.builtinCount, 10, '内置预设应为 10 个');
   assert.equal(saved.custom.length, 1);
   assert.deepEqual(Object.keys(saved.custom[0]).sort(), ['id', 'name', 'post', 'pre']);
   assert.deepEqual(saved.custom[0].pre, beforeSave.pre, '保存的是当前前置消息的完整副本');
@@ -479,9 +708,12 @@ try {
   assert.equal(saved.calls, beforeSave.calls, '保存不得发模型请求');
 
   // 套用后编辑当前消息，不得反向污染已保存的自定义预设（独立深拷贝）。
+  // 套用不再弹确认条：先出差异预览，确认后才写盘（0.12.3）。
   await page.locator('[data-a=jbapply]').click();
-  await page.locator('#wbe-inline-confirm').waitFor();
-  await page.locator('[data-a=confirmok]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  assert.match(await page.locator('#wbe-jbdiff').textContent(), /条 → /, '差异预览要说明条数变化');
+  await page.locator('[data-a=jbapplygo]').click();
+  await page.waitForFunction(() => !document.querySelector('#wbe-jbdiff .wbe-card'));
   await page.locator('#wbe-jbpre .wbe-jbtext').first().fill('套用后临时修改');
   const applied = await page.evaluate(() => ({
     storedPre: settings.st_worldbook_editor.jbCustomPresets[0].pre[0].content,
@@ -662,6 +894,8 @@ try {
   await page.locator('[data-a=selall]').click();
   await page.locator('#wbe-tab-ai').click();
   await page.locator('[name=scope]').selectOption('sel');
+  // 0.12.6：手动改范围会落盘，下次打开沿用
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.aiScope), 'sel', '范围选择未持久化');
   await page.locator('[name=instr]').fill('批量润色');
   const callBase = await page.evaluate(() => calls.length);
   await page.evaluate(n => { failCall = n + 2; }, callBase);
@@ -906,24 +1140,44 @@ try {
     post: structuredClone(settings.st_worldbook_editor.jbPost),
   }));
   assert.equal(afterDelete.count, 0, '确认删除应移除自定义预设');
-  assert.equal(afterDelete.builtinCount, 8, '删除自定义预设不得影响内置预设');
+  assert.equal(afterDelete.builtinCount, 10, '删除自定义预设不得影响内置预设');
   assert.deepEqual(afterDelete.pre, beforeDelete.pre, '删除预设不得改当前编排');
   assert.deepEqual(afterDelete.post, beforeDelete.post, '删除预设不得改当前编排');
 
   // 全空编排：UI 给出可理解错误，不创建空预设、不清空/裁剪用户配置。
   await page.locator('[data-a=jbclear]').click();
-  await page.locator('#wbe-inline-confirm').waitFor();
-  await page.locator('[data-a=confirmok]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
   await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
     && settings.st_worldbook_editor.jbPost.length === 0);
   // G10：编排预览（只读）与单步撤销
   assert.match(await page.locator('#wbe-jbpreview').textContent(), /【任务说明 \+ 文风 \+ 内容】/);
+  // 0.12.6：两区各有一行「这是排在哪儿的话」
+  assert.match(await page.locator('#wbe-jbhint-pre').textContent(), /任务之前说的话/);
+  assert.match(await page.locator('#wbe-jbhint-post').textContent(), /输出格式之前说的话/);
   await page.locator('[data-a=jbu]').click();
   await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length > 0);
   assert.match(await page.locator('#wbe-jbpreview').textContent(), /前置 1/);
   await page.locator('[data-a=jbclear]').click();
-  await page.locator('#wbe-inline-confirm').waitFor();
-  await page.locator('[data-a=confirmok]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
+    && settings.st_worldbook_editor.jbPost.length === 0);
+  // 0.12.3：撤销改为最多 5 步的栈——连续两次覆盖后应显示步数并可逐步回退
+  for (let step = 0; step < 2; step += 1) {
+    await page.locator('[data-a=jbapply]').click();
+    await page.locator('[data-a=jbapplygo]').click();
+    await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length > 0);
+  }
+  // 此时栈里有：清空（1）+ 两次套用（2）= 3 步
+  assert.match(await page.locator('[data-a=jbu]').textContent(), /撤销（3 步）/, '撤销栈应记录步数');
+  for (let step = 0; step < 3; step += 1) { await page.locator('[data-a=jbu]').click(); await page.waitForTimeout(60); }
+  await page.waitForFunction(() => document.querySelector('[data-a=jbu]')?.disabled === true);
+  assert.equal(await page.locator('[data-a=jbu]').isDisabled(), true, '栈空后撤销按钮禁用');
+  // 回到全空编排，继续验证「空编排不可保存为预设」
+  await page.locator('[data-a=jbclear]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
   await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
     && settings.st_worldbook_editor.jbPost.length === 0);
   await page.locator('[data-a=jbsaveopen]').click();
@@ -982,7 +1236,7 @@ try {
   assert.equal(await page.evaluate(() => settings.st_worldbook_editor.key), '', '配置备份不得带入 API Key');
 
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');
+  console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');
 } finally {
   await browser.close();
   await new Promise(done=>server.close(done));

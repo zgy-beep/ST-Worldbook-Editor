@@ -39,6 +39,19 @@ paths: src/ai-prompts.js, src/worldbook-api.js
 - `parseAIJSON()` 负责剥思考块、抽 JSON、修尾逗号；格式错误时由调用方重试**一次**，
   重试通过 `retry: true` 追加 `RETRY_REMINDER`。
 
+## `audit-prompts.js` / `audit-report.js`
+
+- 审查与编辑是**两套契约**，不要合并：
+  - 编辑：`uid` + 允许修改的字段 → 进 Diff；
+  - 审查：`worldbook-audit/v1` 报告 → 只读展示，**不产出条目修改**，审查区不得出现「应用修改」按钮。
+- `audit-prompts.js` 必须零 import；`audit-report.js` 只允许 import `./audit-prompts.js`（契约常量）。
+  白名单（类型 / 严重程度 / 性质 / 修复模式）只在 `audit-prompts.js` 定义，别处只引用。
+- 模型输出不可信：uid 必须属于当前世界书，quote 必须能在原文逐字找到；
+  不可定位的项不提供跳转与快速修复；Markdown 表格降级解析也不伪造 uid。
+- 报告必须与来源世界书 + 涉及条目指纹绑定；切书或条目变更后 `auditStaleness` 判定失效，禁止修复。
+- 修复只允许改报告项涉及的 uid；跨条目连锁修改必须二次确认；结果仍走 Diff，绝不直接写书。
+- `S.audit` 与 `S.ai` 不得互相复用结果数组；`ask()` 的 `tool_calls` 空文本必须明确报错，不解析工具参数。
+
 ## `worldbook-api.js`
 
 - 这是**兼容层**，不是业务层。所有酒馆助手接口调用都收敛到这里。

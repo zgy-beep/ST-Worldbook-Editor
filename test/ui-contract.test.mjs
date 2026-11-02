@@ -13,7 +13,7 @@ const trackedFiles = () => execSync('git ls-files --cached --others --exclude-st
 
 test('extension manifest references local assets and exported lifecycle hooks',async()=>{
   const manifest=JSON.parse(read('manifest.json'));
-  assert.equal(manifest.version,'0.11.2');
+  assert.equal(manifest.version,'0.12.6');
   for(const key of ['js','css']) assert.ok(existsSync(new URL('../'+manifest[key],import.meta.url)));
   const source=read(manifest.js);
   for(const hook of Object.values(manifest.hooks)) assert.match(source,new RegExp(`export (?:async )?function ${hook}\\(`));
@@ -150,7 +150,7 @@ test('host access stays inside runtime.js and Wave 1 safeguards are wired',()=>{
   const stripJsComments=source=>source
     .replace(/\/\*[\s\S]*?\*\//g,'')
     .replace(/(^|\n)[ \t]*\/\/[^\n]*/g,'$1');
-  const srcFiles=['src/index.js','src/runtime.js','src/Worldbook-Editor.js','src/ai-prompts.js','src/jb-presets.js','src/worldbook-api.js','src/health-rules.js','src/logger.js'];
+  const srcFiles=['src/index.js','src/runtime.js','src/Worldbook-Editor.js','src/ai-prompts.js','src/jb-presets.js','src/worldbook-api.js','src/health-rules.js','src/logger.js','src/audit-prompts.js','src/audit-report.js'];
   for(const file of srcFiles){
     if(file==='src/runtime.js') continue;
     assert.doesNotMatch(stripJsComments(read(file)),/globalThis\.SillyTavern|SillyTavern\.getContext/,
@@ -191,7 +191,7 @@ test('storage red lines and Wave 2 contracts are wired',()=>{
   const stripJsComments=source=>source
     .replace(/\/\*[\s\S]*?\*\//g,'')
     .replace(/(^|\n)[ \t]*\/\/[^\n]*/g,'$1');
-  const srcFiles=['src/index.js','src/runtime.js','src/Worldbook-Editor.js','src/ai-prompts.js','src/jb-presets.js','src/worldbook-api.js','src/health-rules.js','src/logger.js','src/trigger-sim.js'];
+  const srcFiles=['src/index.js','src/runtime.js','src/Worldbook-Editor.js','src/ai-prompts.js','src/jb-presets.js','src/worldbook-api.js','src/health-rules.js','src/logger.js','src/trigger-sim.js','src/audit-prompts.js','src/audit-report.js'];
   // A4：存储红线（任何模块都不得清空宿主 localStorage）
   for(const file of srcFiles){
     assert.doesNotMatch(stripJsComments(read(file)),/localStorage\.clear\s*\(/,`${file} 不得调用 localStorage.clear()`);
@@ -242,10 +242,20 @@ test('Wave 3 contracts are wired',()=>{
   // G14：高级机制只读展示
   assert.match(editor,/高级机制（只读）/);
   assert.match(editor,/advancedInfo/);
-  // G10：破限编排预览 + 单步撤销
+  // G10：破限编排预览 + 撤销栈（0.12.3 起 5 步）
   assert.match(editor,/wbe-jbpreview/);
   assert.match(editor,/jbUndo/);
   assert.match(editor,/data-a="jbu"/);
+  assert.match(editor,/JB_UNDO_MAX = 5/);
+  // 0.12.3：套用 / 清空先出差异预览，确认后才写盘（不再用确认条打断）
+  assert.match(editor,/wbe-jbdiff/);
+  assert.match(editor,/jbapplygo/);
+  assert.match(editor,/jbcleargo/);
+  // 0.12.6：记住上次的 AI 范围（白名单校验后再恢复，避免脏值）+ 两区小字说明
+  assert.match(editor,/const AI_SCOPES = \['cur', 'sel', 'all', 'new'\]/);
+  assert.match(editor,/AI_SCOPES\.includes\(CFG\.aiScope\)/);
+  assert.match(editor,/if \(AI_SCOPES\.includes\(a\.scope\) && CFG\.aiScope !== a\.scope\)/);
+  assert.match(editor,/wbe-jbhint-\$\{kind\}/);
   // G15：配置备份（不含密钥），校验逻辑放在 jb-presets 纯函数
   assert.match(editor,/wbe-acc-backup/);
   assert.match(editor,/buildConfigBundle/);
@@ -256,4 +266,69 @@ test('Wave 3 contracts are wired',()=>{
   // G12：世界书绑定可视化
   assert.match(editor,/wbe-binding/);
   assert.match(editor,/renderBinding/);
+});
+
+test('AI 审查（只读）与快速修复契约已接入（issue #1）',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  // 1. 独立状态与入口，不复用 S.ai.results 的「修改结果为空」语义
+  assert.match(editor,/audit: \{/);
+  assert.match(editor,/wbe-acc-audit/);
+  assert.match(editor,/data-a="auditgo"/);
+  // 0.12.6：审查区并入 AI 页的「查冲突」模式（工具页只留本地能力）
+  assert.match(editor,/data-a="aimode"/);
+  assert.match(editor,/id="wbe-ai-audit"/);
+  assert.match(editor,/id="wbe-ai-edit"/);
+  assert.ok(editor.indexOf('id="wbe-acc-audit"') > editor.indexOf('id="wbe-ai-audit"'), '审查折叠条必须在 AI 页模式容器内');
+  // P1：指令 chip 的措辞要写明「只改什么」，低频动作收进「更多指令」，跨条目冲突交给查冲突模式
+  assert.match(editor, /\{ l: '润色', t: '[^']*不改事实/);
+  assert.match(editor, /\{ l: '补关键词', t: '[^']*只改 keywords/);
+  assert.match(editor, /data-a="morechips"/);
+  assert.match(editor, /more: true/);
+  assert.doesNotMatch(editor, /\{ l: '冲突体检'/);
+  assert.match(editor,/只读：审查不产生条目修改/);
+  // 编辑模式文案必须准确，且不得再出现旧的误判文案
+  assert.match(editor,/模型未返回可应用的条目修改/);
+  assert.doesNotMatch(editor,/AI 没有给出任何修改/);
+  // 2. 报告与来源世界书 / 条目指纹绑定，切书与条目变更后失效
+  assert.match(editor,/auditStaleness/);
+  assert.match(editor,/审查结果已失效/);
+  // 3. 修复必须进 Diff：复用结果卡片的 audit 分组 + 独立应用动作，且跨条目要二次确认
+  assert.match(editor,/card\(result, index, 'audit'\)/);
+  assert.match(editor,/data-a="auditapply"/);
+  assert.match(editor,/跨条目连锁修改/);
+  assert.match(editor,/confirmInline/);
+  // 4. tool_calls 兼容：识别 finish_reason，空文本给明确错误而不是「没有修改」
+  assert.match(editor,/finish_reason/);
+  assert.match(editor,/上游仅返回工具调用/);
+  assert.match(editor,/readToolCalls/);
+  // 4b. 内容审核拦截必须单独提示，不能误报成非法 JSON
+  assert.match(editor,/内容审核拦截/);
+  assert.match(editor,/PROHIBITED_CONTENT/);
+  // 4d. 次元世界框架与拦截后的二分重试（不要改回「虚构作品」声明）
+  assert.match(editor,/auditWithFallback/);
+  assert.match(editor,/因上游内容审核被跳过/);
+  const auditPrompts=read('src/audit-prompts.js');
+  assert.match(auditPrompts,/次元世界框架/);
+  assert.match(auditPrompts,/alternate dimension/);
+  assert.doesNotMatch(auditPrompts,/虚构创作素材/);
+  // 4c. 审查规则预设只替换规则文本，不写输出格式
+  assert.match(editor,/AUDIT_PRESETS/);
+  assert.match(editor,/name="auditpreset"/);
+  // 5. 角色卡 / greeting 读取走 runtime，业务层不越层访问宿主 context
+  assert.match(read('src/runtime.js'),/export function getCharacterContext/);
+  assert.match(editor,/runtime\.getCharacterContext/);
+  // 6. 纯函数边界：audit-prompts 零 import；audit-report 只依赖同层契约常量
+  assert.doesNotMatch(read('src/audit-prompts.js'),/^\s*import\s/m);
+  for(const spec of read('src/audit-report.js').matchAll(/from\s+'([^']+)'/g)) {
+    assert.equal(spec[1],'./audit-prompts.js',`audit-report 只能依赖同层契约常量，发现 ${spec[1]}`);
+  }
+  // 7. 契约版本与白名单在纯函数模块里集中定义
+  assert.match(read('src/audit-prompts.js'),/worldbook-audit\/v1/);
+  assert.match(read('src/audit-report.js'),/normalizeAuditReport/);
+  assert.match(read('src/audit-report.js'),/mergeAuditReports/);
+  // 8. 审查报告区必须有汇总表 / 逐项 / 措辞差异 / 待确认 / 失效提示
+  assert.match(editor,/wbe-audit-table/);
+  assert.match(editor,/措辞差异（非矛盾）/);
+  assert.match(editor,/待确认/);
+  assert.match(editor,/报告已失效/);
 });

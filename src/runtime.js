@@ -35,6 +35,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   jbPost: [],
   // 用户另存的自定义预设；元素形状 { id, name, pre, post }，与 layout 分开
   jbCustomPresets: [],
+  // 上次使用的 AI 范围（cur / sel / all / new）：续用同一批条目时不用每次重选
+  aiScope: 'cur',
   // 诊断日志：开启后记录 debug 级（AI 请求元信息、保存/加载细节等），默认关闭
   debug: false,
 });
@@ -345,6 +347,81 @@ export function getHostInfo() {
   };
 }
 
+const CHARACTER_TEXT_LIMIT = 4000;
+const CHARACTER_GREETING_LIMIT = 3000;
+const CHARACTER_ALT_LIMIT = 1200;
+const CHARACTER_ALT_MAX = 6;
+
+function readCardText(value, limit) {
+  if (typeof value !== 'string') return { text: '', truncated: false };
+  const text = value.trim();
+  if (text.length <= limit) return { text, truncated: false };
+  return { text: text.slice(0, limit), truncated: true };
+}
+
+/**
+ * 当前角色卡的只读快照，供「AI 审查」把角色卡 / greeting 作为审查来源。
+ *
+ * 边界：
+ * - 只读 `context.characters[characterId]` 上**已公开**的卡面字段；
+ * - 不读取聊天记录、不读取世界书绑定、不写任何状态；
+ * - 超长字段按上限裁剪并返回 `truncated`，由 UI 如实展示，而不是静默截断。
+ *
+ * @returns {{name: string, description: string, personality: string, scenario: string,
+ *   firstMessage: string, alternateGreetings: string[], hasCard: boolean, truncated: boolean}|null}
+ */
+export function getCharacterContext() {
+  const context = getHostContext();
+  if (!context) return null;
+
+  const list = Array.isArray(context.characters) ? context.characters : null;
+  const rawIndex = context.characterId ?? context.this_chid;
+  const index = rawIndex === null || rawIndex === undefined || rawIndex === '' ? NaN : Number(rawIndex);
+  const card = (list && Number.isInteger(index) && index >= 0 ? list[index] : null)
+    || (context.character && typeof context.character === 'object' ? context.character : null);
+
+  const name = typeof card?.name === 'string' && card.name.trim()
+    ? card.name.trim()
+    : (typeof context.name2 === 'string' ? context.name2.trim() : '');
+  if (!name && !card) return null;
+
+  const description = readCardText(card?.description, CHARACTER_TEXT_LIMIT);
+  const personality = readCardText(card?.personality, CHARACTER_TEXT_LIMIT);
+  const scenario = readCardText(card?.scenario, CHARACTER_TEXT_LIMIT);
+  const greeting = readCardText(card?.first_mes ?? card?.firstMessage, CHARACTER_GREETING_LIMIT);
+
+  const alternates = [];
+  let truncated = description.truncated || personality.truncated || scenario.truncated || greeting.truncated;
+  const altSource = Array.isArray(card?.alternate_greetings)
+    ? card.alternate_greetings
+    : (Array.isArray(card?.alternateGreetings) ? card.alternateGreetings : []);
+  for (const item of altSource.slice(0, CHARACTER_ALT_MAX)) {
+    const alt = readCardText(item, CHARACTER_ALT_LIMIT);
+    if (alt.truncated) truncated = true;
+    if (alt.text) alternates.push(alt.text);
+  }
+  if (altSource.length > CHARACTER_ALT_MAX) truncated = true;
+
+  log.debug('读取角色卡上下文', {
+    hasCard: !!card,
+    nameLength: name.length,
+    descriptionLength: description.text.length,
+    alternates: alternates.length,
+    truncated,
+  });
+
+  return {
+    name,
+    description: description.text,
+    personality: personality.text,
+    scenario: scenario.text,
+    firstMessage: greeting.text,
+    alternateGreetings: alternates,
+    hasCard: !!card,
+    truncated,
+  };
+}
+
 /**
  * 宿主事件入口（APP_READY / APP_INITIALIZED）。只读 context、不缓存。
  * index.js 的生命周期监听通过这里拿事件源，保证「只有 runtime.js 接触 getContext」。
@@ -466,6 +543,7 @@ export function peekGlobalNVUI() {
  *   resetSettings: typeof resetSettings,
  *   getHelper: typeof getHelper,
  *   getHostInfo: typeof getHostInfo,
+ *   getCharacterContext: typeof getCharacterContext,
  *   layoutStorage: typeof layoutStorage,
  *   NVUI: object|null,
  *   EXTENSION_NAME: string
@@ -480,6 +558,7 @@ export function createRuntime(options = {}) {
     resetSettings,
     getHelper,
     getHostInfo,
+    getCharacterContext,
     layoutStorage,
     get NVUI() {
       return injectedNVUI || getGlobalNVUI();

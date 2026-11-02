@@ -46,8 +46,8 @@ function normalizeMessages(list, allowed, label) {
   const out = [];
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
-    const content = typeof item.content === 'string' ? item.content.trim() : '';
-    if (!content) continue;
+    const raw = typeof item.content === 'string' ? item.content : '';
+    if (!raw.trim()) continue;
     let role = typeof item.role === 'string' ? item.role.trim().toLowerCase() : 'system';
     if (!allowed.has(role)) {
       // 非法 role 一律降级为 system，而不是丢弃整条消息 —— 用户写的内容比 role 更重要
@@ -55,10 +55,12 @@ function normalizeMessages(list, allowed, label) {
     }
     if (role === ACCEPTED_ROLE) {
       // 合成角色落成 user，并加上「上一轮回复」前缀
-      out.push({ role: ACCEPTED_AS_ROLE, content: ACCEPTED_PREFIX + content });
+      out.push({ role: ACCEPTED_AS_ROLE, content: ACCEPTED_PREFIX + raw.trim() });
       continue;
     }
-    out.push({ role, content });
+    // 预填充（assistant）必须**原样保留尾部空白**：末尾的空行就是「从这里往下写」
+    // 的分隔符，trim 掉会让模型把它读成一句结束语，续写反而接不上去。
+    out.push({ role, content: role === 'assistant' ? raw : raw.trim() });
   }
   return out;
 }
@@ -173,6 +175,121 @@ function invalidJSON(reason, text) {
     ? '（检测到 Markdown 表格：本任务只接受对象或对象数组 JSON，表格不会被直接解析）'
     : '';
   return new Error(`AI 返回的不是有效 JSON：${reason}${tableHint}${body ? `。原文：${body}` : ''}`);
+}
+
+/**
+ * 模型自审查（refusal）识别。
+ *
+ * 为什么单独识别：拒绝文本进 parseAIJSON 会变成
+ * 「未找到完整的 JSON 对象或对象数组…原文：抱歉，我不能协助…」，
+ * 用户会以为是格式 / 预设问题，实际上是模型拒绝了任务；更重要的是，
+ * 只有识别成「拒绝」才能触发针对性的加固重试，而不是再丢一遍同样的请求。
+ *
+ * 判定刻意保守：只看开头，且长文本不参与「包含式」匹配，
+ * 避免把正常结果里的一句「我无法确定」误判成拒绝。
+ */
+const REFUSAL_HEAD = [
+  /^(?:非常|十分|很)?(?:抱歉|对不起|很遗憾|不好意思)[，,。！!、\s]*(?:我|但|不过|这|作为)/,
+  /^我(?:不能|无法|没有办法|不便)(?:协助|帮助|提供|完成|生成|满足|继续|参与|撰写|编写|处理|支持|回答|执行|输出|讨论)/,
+  /^(?:作为|作为一个?)(?:AI|人工智能|语言模型|智能助手|助手)[^。\n]{0,40}(?:不能|无法|不便|不适合|不应)/,
+  /^(?:很遗憾|抱歉)[^。\n]{0,20}(?:无法|不能)/,
+  /^(?:i'?m sorry|sorry)[,.\s—-]*(?:but\s+)?i\s+(?:can'?t|cannot|can not|am unable|'m unable|won'?t|will not)/i,
+  /^i\s+(?:can'?t|cannot|can not|won'?t|will not|am unable|'m unable)\s+(?:help|assist|provide|comply|create|write|generate|continue|support|do that)/i,
+  /^as an ai(?: language model| assistant| model)?[^.\n]{0,60}(?:can'?t|cannot|unable|won'?t)/i,
+  /^(?:this|that) (?:request|content|topic) (?:is|seems|appears) (?:not something|inappropriate|outside)/i,
+];
+/** 短文本才做的包含式匹配（拒绝通常很短，长文本里出现的同类句子多半是正常内容）。 */
+const REFUSAL_INLINE = [
+  /(?:我|本助手)(?:不能|无法)(?:协助|帮助|提供)(?:你|您)?(?:这个|此|这类|任何|相关)/,
+  /\bI (?:cannot|can't|am unable to) (?:assist|help|provide|comply)\b/i,
+];
+const REFUSAL_SCAN_LIMIT = 600;
+/** 超过这个长度的回复不可能是一句套话式拒答，直接按正文处理。 */
+const REFUSAL_MAX_CHARS = 800;
+
+/** 分段重试的单段目标长度与最大段数（长条目被拒时拆开重跑）。 */
+const SEG_MAX_CHARS = 1200;
+const SEG_MAX_PARTS = 3;
+
+/**
+ * 把长文本切成若干段，用于「整体被拒后分段重试」。
+ *
+ * 优先在空行处切，其次按句末标点切，单句仍超长才硬切；返回的段按顺序拼接后
+ * 与原文本逐字符相同（不删字、不补字），这样某段被拒时可以原样保留那一段。
+ * 段数上限 maxParts，超出时把相邻最短的两段合并（单段可能超过 maxChars）。
+ *
+ * @param {unknown} text
+ * @param {{maxChars?: number, maxParts?: number}} [options]
+ * @returns {string[]} 长度 ≥ 1；短文本返回单元素数组
+ */
+export function splitTextForRetry(text, { maxChars = SEG_MAX_CHARS, maxParts = SEG_MAX_PARTS } = {}) {
+  const src = String(text ?? '');
+  if (src.trim().length <= maxChars) return [src];
+  const blocks = src.split(/(\n{2,})/).filter(Boolean);
+  const units = [];
+  for (const block of blocks) {
+    if (/^\n+$/.test(block) || block.length <= maxChars) { units.push(block); continue; }
+    for (const sentence of block.split(/(?<=[。！？!?；;])/).filter(Boolean)) {
+      if (sentence.length <= maxChars) { units.push(sentence); continue; }
+      for (let i = 0; i < sentence.length; i += maxChars) units.push(sentence.slice(i, i + maxChars));
+    }
+  }
+  const parts = [];
+  let buf = '';
+  for (const unit of units) {
+    if (buf && buf.length + unit.length > maxChars) { parts.push(buf); buf = unit; }
+    else buf += unit;
+  }
+  if (buf) parts.push(buf);
+  while (parts.length > maxParts) {
+    let best = 0;
+    for (let i = 1; i < parts.length - 1; i += 1) {
+      if (parts[i].length + parts[i + 1].length < parts[best].length + parts[best + 1].length) best = i;
+    }
+    parts.splice(best, 2, parts[best] + parts[best + 1]);
+  }
+  return parts;
+}
+/**
+ * 识别「模型自审查 / 拒答」文本。
+ *
+ * 只看开头 600 字，避免正文里出现「我不能确定」这类正常表述时误判；
+ * 逐行做开头匹配的原因：预填充任务里拒答不会出现在第 1 个字符——
+ * 预填 `[` 时是 `[\n抱歉，我不能…`，预填正文时是 `已收到任务…\n\n抱歉…`。
+ * 只匹配整段开头会漏掉这两类最常见的拒答形态。
+ *
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function detectRefusal(text) {
+  const raw = String(text ?? '').replace(/^\uFEFF+/, '').trim();
+  if (!raw) return false;
+  // 拒答是「一两句就收尾」的短回复。正文里出现「抱歉，我不能…」是人物对白，
+  // 超过 REFUSAL_MAX_CHARS 的一律按正文处理，避免把小说内容误判成模型自审查。
+  if (raw.length > REFUSAL_MAX_CHARS) return false;
+  const scan = raw.slice(0, REFUSAL_SCAN_LIMIT);
+  const lines = scan.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 12);
+  for (const pattern of REFUSAL_HEAD) {
+    if (pattern.test(scan)) return true;
+    for (const line of lines) {
+      if (pattern.test(line)) return true;
+    }
+  }
+  for (const pattern of REFUSAL_INLINE) {
+    if (pattern.test(scan)) return true;
+  }
+  return false;
+}
+
+/** 拒绝专用错误：带 `refused` 标记，供 askJSON 决定是否加固重试。 */
+function refusalError(text) {
+  const body = preview(text, 240);
+  const error = new Error(
+    `AI 拒绝执行：模型没有返回任务结果，而是给出了拒绝或劝阻${body ? `（原文：${body}）` : ''}。`
+    + '这属于模型自审查，不是格式问题；已自动追加加固指令重试，仍失败时请换用更强的破限预设或降低条目的露骨程度。',
+  );
+  error.refused = true;
+  return error;
 }
 
 function ambiguousJSON(count, text) {
@@ -619,6 +736,10 @@ export function parseAIJSON(text) {
   const freeAnalysis = analyzeSource(freeText, raw);
   const freeResult = chooseResult(freeAnalysis, raw, '正文');
   if (freeResult) return freeResult;
+
+  // 走到这里说明一个 JSON 候选都没有：先分清「模型拒绝」和「模型写坏了」，
+  // 两者对用户的下一步操作完全不同（换预设 vs 重试 / 换模型）。
+  if (detectRefusal(withoutThinking)) throw refusalError(raw);
 
   throw invalidJSON('未找到完整的 JSON 对象或对象数组（可能缺少闭合括号，或结果被截断）', raw);
 }

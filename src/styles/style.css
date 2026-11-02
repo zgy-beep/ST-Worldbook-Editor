@@ -412,6 +412,15 @@
     gap: var(--nvui-space-1);
 }
 
+/* 「更多指令」：默认收起，展开后仍在同一行内换行，不改变 chip 外观 */
+#wbe-overlay .wbe-morechips {
+    display: contents;
+}
+
+#wbe-overlay .wbe-morechips[hidden] {
+    display: none;
+}
+
 #wbe-overlay .wbe-card {
     margin-bottom: var(--nvui-space-2);
     padding: var(--nvui-space-2) var(--nvui-space-3);
@@ -425,6 +434,20 @@
 
 #wbe-overlay .wbe-card-accent {
     border-left: var(--nvui-space-05) solid var(--nvui-accent);
+}
+
+/* 破限覆盖前的差异预览：逐条列出「哪一条会变成什么」 */
+#wbe-overlay .wbe-difflist {
+    margin: var(--nvui-space-1) 0 0;
+    padding-left: var(--nvui-space-4);
+    font-size: var(--nvui-fs-sm);
+    line-height: 1.55;
+    color: var(--nvui-text);
+    word-break: break-word;
+}
+
+#wbe-overlay .wbe-difflist li {
+    margin-top: var(--nvui-space-05);
 }
 
 #wbe-overlay .wbe-ahd {
@@ -503,6 +526,106 @@
 
 #wbe-overlay .wbe-hitrow.is-vectorized {
     border-left-color: var(--nvui-accent);
+}
+
+/* ==========================================================================
+ * 5b. AI 审查报告（只读）与快速修复
+ * ========================================================================== */
+
+#wbe-overlay .wbe-audit-table {
+    margin-top: var(--nvui-space-2);
+    border-radius: var(--nvui-radius-sm);
+    background: var(--nvui-input-bg);
+    overflow: hidden;
+}
+
+#wbe-overlay .wbe-audit-tr {
+    display: grid;
+    grid-template-columns: 2.5em 7em 1.2fr 5.5em 1.6fr;
+    gap: var(--nvui-space-2);
+    align-items: center;
+    padding: var(--nvui-space-1) var(--nvui-space-2);
+    border-top: 1px solid var(--nvui-block-line-2);
+    font-size: var(--nvui-fs-sm);
+}
+
+#wbe-overlay .wbe-audit-tr:first-child {
+    border-top: 0;
+}
+
+#wbe-overlay .wbe-audit-th {
+    color: var(--nvui-text-3);
+}
+
+#wbe-overlay .wbe-audit-tr[data-a] {
+    cursor: pointer;
+}
+
+#wbe-overlay .wbe-audit-tr[data-a]:hover {
+    background: var(--nvui-block-bg-2);
+}
+
+#wbe-overlay .wbe-audit-td {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#wbe-overlay .wbe-audit-head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nvui-space-1);
+    margin-bottom: var(--nvui-space-1);
+}
+
+#wbe-overlay .wbe-audit-src {
+    margin: var(--nvui-space-1) 0;
+    padding: var(--nvui-space-1) var(--nvui-space-2);
+    border-left: var(--nvui-space-05) solid var(--nvui-text-3);
+    border-radius: 0 var(--nvui-radius-sm) var(--nvui-radius-sm) 0;
+    background: var(--nvui-input-bg);
+}
+
+#wbe-overlay .wbe-audit-quote {
+    margin: var(--nvui-space-1) 0 0;
+    padding: 0 0 0 var(--nvui-space-2);
+    border-left: 1px solid var(--nvui-block-line-2);
+    color: var(--nvui-text-2);
+    font-size: var(--nvui-fs-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#wbe-overlay .wbe-audit-fixbox {
+    margin-top: var(--nvui-space-2);
+    padding: var(--nvui-space-2);
+    border-radius: var(--nvui-radius-sm);
+    background: var(--nvui-block-bg-2);
+}
+
+#wbe-overlay .wbe-audit-note {
+    margin: var(--nvui-space-1) 0;
+    padding: var(--nvui-space-1) var(--nvui-space-2);
+    border-radius: var(--nvui-radius-sm);
+    background: var(--nvui-block-bg);
+    font-size: var(--nvui-fs-sm);
+}
+
+/* Kit 的 .nvui-btn / .nvui-spinner 自带 display，会让 [hidden] 失效；
+   这两条业务规则专门把 busy 态的取消按钮与 spinner 收起来。 */
+#wbe-overlay .wbe-audit-stop[hidden],
+#wbe-overlay .wbe-audit-spin[hidden] {
+    display: none;
+}
+
+/* 窄屏（手机底部抽屉）：汇总表改为单列堆叠，避免 5 列被压成竖排文字 */
+@media (max-width: 600px) {
+    #wbe-overlay .wbe-audit-tr {
+        grid-template-columns: 2.2em 1fr;
+    }
+
+    #wbe-overlay .wbe-audit-td:nth-child(n + 3) {
+        grid-column: 2;
+    }
 }
 
 /* ==========================================================================

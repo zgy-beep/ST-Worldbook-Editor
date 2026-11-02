@@ -6,7 +6,7 @@
 ## 项目是什么
 
 SillyTavern 世界书编辑器（Worldbook Editor），以**标准前端扩展**形式运行在世界书（Lorebook）管理上。
-当前版本 `0.11.2`，宿主最低版本 `1.17.0`。
+当前版本 `0.12.6`，宿主最低版本 `1.17.0`。
 
 不是脚本库插件，不要求把代码粘进酒馆助手脚本库。通过 `manifest.json` 声明入口与生命周期钩子，
 由 SillyTavern 扩展管理器加载。
@@ -21,6 +21,8 @@ src/index.js          生命周期：APP_READY 启动、菜单挂载、清理
        └─ src/Worldbook-Editor.js   业务与界面，导出 initializeEditor(runtime)
             ├─ src/worldbook-api.js  酒馆助手新旧接口兼容层
             ├─ src/ai-prompts.js     AI 消息拼装与 JSON 解析（不依赖运行时，可被 Node 单测）
+            ├─ src/audit-prompts.js  AI 审查 / 修复提示词拼装（零运行时依赖，可被 Node 单测）
+            ├─ src/audit-report.js   worldbook-audit/v1 报告校验与失效判定（纯函数，只依赖同层契约常量）
             ├─ src/jb-presets.js     破限预设/保存校验纯函数（零运行时，可被 Node 单测）
             ├─ src/health-rules.js   体检/关键词触发规则纯函数（零依赖，可被 Node 单测）
             ├─ src/trigger-sim.js    触发仿真纯函数（主词 + 次要逻辑，依赖 health-rules）
@@ -32,6 +34,10 @@ src/index.js          生命周期：APP_READY 启动、菜单挂载、清理
   `index.js` 的事件源用 `runtime.getHostEventApi()`、NVUI 全局窥视用 `runtime.peekGlobalNVUI()`；
   `test/ui-contract.test.mjs` 有静态守卫，其它 `src/` 文件出现 `globalThis.SillyTavern` / `SillyTavern.getContext` 会红。
 - `src/ai-prompts.js` 必须保持零运行时依赖，否则 Node 单测跑不起来。
+- `src/audit-prompts.js` 同样必须零 import；`src/audit-report.js` 只允许 import `./audit-prompts.js`
+  （契约常量集中在那里）。审查/修复逻辑**不要**写进 `ai-prompts.js`——两套数据契约不能混。
+- 角色卡 / greeting 只读快照统一走 `runtime.getCharacterContext()`，业务层不得直接读
+  `context.characters`；该接口不返回聊天记录，超长字段按上限裁剪并返回 `truncated`。
 - `src/logger.js` 必须保持零 import；日志只存内存、不写宿主存储，敏感字段由 logger 统一脱敏。
 - `ui-kit/` 是 **NVUI Kit v2.8.0 的自包含独立项目**，由上游维护，本仓库只做本地内置分发。
   不要把扩展业务逻辑写进 `ui-kit/`，也不要改它的 `nvui-api.js`。
@@ -95,8 +101,14 @@ npm run test:browser
 ### 5. AI 输出安全
 
 - AI 生成结果**绝不直接写入世界书**，必须先进 Diff 预览，由用户确认后才应用。
+- AI 审查是**只读**流程：只产出 `worldbook-audit/v1` 报告，不产出条目修改，审查区**不得**出现「应用修改」按钮。
+  审查与编辑必须使用不同的状态与文案（`S.audit` vs `S.ai`），不能再用「修改结果为空」表达审查结果。
+- 从冲突项发起修复时：方向由用户选择（AI 不得自行裁定哪一方正确），仍然只能进 Diff；只允许修改报告项涉及的 uid，
+  跨条目连锁修改必须单独列出并二次确认；切书或涉及条目变更后报告失效、禁止修复。
 - 动态内容需转义；高危正则（ReDoS）需拦截；路径需过滤穿越。
 - AI 结果必须与来源世界书绑定，防止串写。
+- 上游返回 `finish_reason: tool_calls` 且文本为空时，必须明确报错；**不得**把工具参数当正文/报告解析，
+  也不得把空文本解释成「没有给出任何修改」。
 
 ### 6. 日志与隐私
 
@@ -113,7 +125,7 @@ npm run test:browser
 | 分支 | 内容 | 用途 |
 |---|---|---|
 | `main` | 完整仓库：扩展 + `ui-kit/` 全量 + `test/` | 开发、评审、跑测试 |
-| `release` | 仅扩展运行时（含 `src/jb-presets.js`） | 分发给酒馆扩展管理器 |
+| `release` | 仅扩展运行时（含 `src/jb-presets.js`、`src/audit-prompts.js`、`src/audit-report.js`） | 分发给酒馆扩展管理器 |
 
 `release` 从 `main` 派生，**只做减法**，不引入 `main` 上不存在的文件。
 
@@ -178,7 +190,80 @@ npm run test:browser
   高度重新由 CSS `94vh` 控制；浏览器冒烟预置旧 400px 存档后断言 ≥90vh 且 `size` 被清理；实机复测 846px。
 - **帮助与快捷键排版（0.11.2，2026-10-27）**：`#wbe-acc-help` 从三段长文本改为结构化布局
   `.wbe-help`（三步编号列表 `.wbe-step` + 两列快捷键 `.wbe-kbd-grid`（`kbd` 键帽）+ 术语定义表 `.wbe-terms`），
-  窄屏 ≤600px 自动单列；冒烟断言 3 步骤 / 5 行快捷键 / 5 条术语 / 快捷键两列；实机截图确认。
+  窄屏 ≤600px 自动单列；冒烟断言 3 步骤 / 5 条术语 / 快捷键两列（0.12.0 起快捷键为 6 行）；实机截图确认。
+
+- **AI 范围记忆与破限页小字（0.12.6，2026-11-03）**：`DEFAULT_SETTINGS` 新增 `aiScope`（默认 `cur`），
+  `Worldbook-Editor.js` 顶部 `AI_SCOPES = ['cur', 'sel', 'all', 'new']` 白名单校验后才恢复 `S.ai.scope`；
+  `aiSync` 的 `scope` 分支在用户手动改范围时写 `CFG.aiScope` 并 `saveCfg()`，**勾选变化引起的自动切换不落盘**
+  （否则选过一次「已勾选」后再勾选别的条目，会把用户手选的「全部条目」覆盖掉）。
+  破限页两个折叠区各加一行说明：`#wbe-jbhint-pre`「任务之前说的话」、`#wbe-jbhint-post`「输出格式之前说的话」，
+  文案写在 `jbRegionHTML(kind)` 的插值里，不要写死成同一句。预设下拉早已是 `<optgroup>` 内置 / 自定义分组，
+  改 `jbPresetOptions` 时保持分组不要退回平铺。
+- **指令 chip 重写（0.12.5，2026-11-03）**：`PRESETS` 由 `[label, text, scope?]` 三元组改为对象
+  `{ l, t, scope?, f?, more? }`——`f` 会在点击时合并进 `S.ai.f` 并同步 `[data-a=atgl]` 的 `aria-pressed`/`is-secondary`，
+  所以「补关键词」这类指令不会连带改正文。`presetsHTML()` 只渲染 `more !== true` 的前四条，其余进
+  `.wbe-morechips`（`display: contents` + `[hidden] { display: none }`，否则 id 选择器会盖掉 UA 的 hidden），
+  开关是 `data-a="morechips"`（状态 `S.ai.more`，只在内存）。**「冲突体检」chip 已删除**：它要求散文式建议，
+  与 `editSys` 的 `uid + name/keys/content` 契约冲突，必然解析失败；跨条目冲突交给「查冲突」模式。
+  改 chip 必须同步 `test/browser-smoke.mjs` 的 chip 场景（点 `[data-a=preset][data-i="2"]` 断言指令含「只改 keywords」、
+  `content` 关闭、首屏 4 个、更多 6 个）与 `test/ui-contract.test.mjs` 的措辞守卫。
+- **AI 页合并「改条目 / 查冲突」（0.12.4，2026-11-03）**：`S.ai.mode`（`edit` | `audit`，只在内存）驱动
+  `#wbe-ai-edit` / `#wbe-ai-audit` 两块互斥显示，开关是 `data-a="aimode" data-k="edit|audit"`；
+  审查折叠条 `#wbe-acc-audit` 从 `toolHTML()` 整体搬进 `#wbe-ai-audit`，**id 与内部选择器保持不变**，
+  因此 `renderAuditStatus()` 的 `#wbe-acc-audit .wbe-bar [data-a=auditgo]`、`#wbe-audit-report`、`#wbe-audit-*` 全部无需改。
+  工具页只剩 `#wbe-acc-find` / `#wbe-acc-probe` / `#wbe-acc-health`（`aiconflict` 与 `#wbe-conflicts` 留在体检里）。
+  `syncActiveTab()` 在 `ai` 且 `mode === "audit"` 时补 `renderAudit()`；键盘 Ctrl+Enter 先判断审查模式再判断生成。
+  **坑**：审查输入框现在位于 `.wbe-fai` 内，委托处理器会先命中 `aiSync`，必须在 `.wbe-fai` 判断之前按
+  `/^audit/` 前缀路由回 `toolSync`；否则规则模板、范围、附带角色卡全部不同步。
+  改这块必须同步 `test/browser-smoke.mjs`（审查场景前加「点 AI 页 + 切查冲突」，结束后切回改条目再回工具页）
+  与 `test/ui-contract.test.mjs` 的 `id="wbe-ai-audit"` 早于 `id="wbe-acc-audit"` 守卫。
+- **破限页差异预览与 5 步撤销（0.12.3，2026-11-03）**：`jbapply` / `jbclear` 不再弹 `confirmInline`，
+  改为写 `S.jbDiff = { kind: 'apply' | 'clear', presetId }` 并调 `renderJbDiff()`（容器 `#wbe-jbdiff`，
+  卡片样式 `.wbe-card-accent` + `.wbe-difflist`）。差异按 role + content 逐条比较，输出
+  「改写 / 新增 / 删除」，每条裁剪到 26 字；确认动作是 `jbapplygo` / `jbcleargo`，取消是 `jbdiffcancel`。
+  `S.jbUndo` 由单值改为数组栈（`JB_UNDO_MAX = 5`），`pushJbUndo()` 压栈、`refreshJbUndoUi()` 同步
+  按钮文案（`撤销（N 步）`）与禁用态；撤销仍在内存里，刷新即清空。
+  改这两处必须同步 `test/browser-smoke.mjs` 的套用 / 清空步骤与 `test/ui-contract.test.mjs` 的静态守卫。
+- **实机验证与三条缺口修复（0.12.2，2026-11-02）**：真实 ST 1.19.0（端口 8000，自定义端点）实测，
+  拒答识别 / 加固重试 / 预填充续写均生效；温和成人向一次通过，明确性行为 + 非自愿情节被上游硬拒（三次调用：
+  中文拒答 → 英文拒答 → 181s 无返回）。据此新增 `src/jb-presets.js` 的 `lintJailbreakMessages`（JSON 片段 /
+  非白名单 role / 单条 > 4000 字 / 安全元词如「越狱·安全政策·无视规则」，后者会主动拉起安全策略），
+  破限页 `renderJbPreview` 输出 `⚠` 行；`src/Worldbook-Editor.js` 新增
+  `TRANSIENT_ERROR` + `askOnce`（429/5xx/网关超时最多 3 次退避，不消耗拒答轮次）与 `AI_TIMEOUT_MS = 120000`
+  硬超时（`Promise.race`，超时最多再试一次）。**长文本分段重试**：`src/ai-prompts.js` 新增
+  `splitTextForRetry(text, {maxChars, maxParts})`（空行 → 句末标点 → 1200 字硬切，段数超限合并最短相邻段，
+  `join('') === 原文`），`src/Worldbook-Editor.js` 新增 `askTextSegmented`（整段先试，仅 `err.refused` 且
+  `parts.length >= 2` 才拆段，被拒段保留原文 + `toast.warning`），`selai` 已改走它。**实机禁忌：不要点「套用」**——那会把用户真实 `jbPre/jbPost`
+  持久化覆盖；回滚用 `data/default-user/backups/settings_default-user_*.json`。
+- **AI 审查（只读）与快速修复（0.12.0，2026-10-30，issue #1）**：
+  - 新增 `src/audit-prompts.js`（`worldbook-audit/v1` 契约、`AUDIT_SYSTEM`、`buildAuditUser` / `buildFixUser`、
+    `batchAuditEntries`、`canUseDirection`，零 import）与 `src/audit-report.js`
+    （`normalizeAuditReport` / `mergeAuditReports` / `parseAuditMarkdown` / `fingerprintEntries` /
+    `auditStaleness` / `countSeverities`，只依赖同层契约常量）。
+  - `runtime.getCharacterContext()` 读取角色卡公开字段（描述 / 性格 / 场景 / 首条与备选 greeting），
+    按上限裁剪并返回 `truncated`；不读聊天记录、不写状态。
+  - 工具页新增 `#wbe-acc-audit`「AI 审查（只读报告）」：自定义提示词 + 规则模板（`AUDIT_PRESETS`：
+    通用 / 时间线·年龄 / 角色卡一致性）+ 范围 + 是否附角色卡 + 分批送审；
+    报告含汇总表 / 逐项（陈述 A、B + 逐字引用）/ 措辞差异 / 待确认 / 失效提示。审查状态独立为 `S.audit`，
+    **没有**「应用修改」按钮。规则模板只替换 `S.audit.prompt`，不持久化；规则里不写输出格式。
+  - 快速修复：每条可定位冲突可选「保留 A / 保留 B / 由 AI 改写 / 自定义指令」；多项时只允许后两者。
+    结果复用 `card(r, i, 'audit')` 的 Diff 与字段采纳 UI，应用走 `auditapply` → `patch` + `act`（自动快照）；
+    跨条目连锁修改二次确认；切书 / 条目指纹变化后 `auditStaleness` 判定失效并禁止修复。
+  - `ask()` 归一酒馆助手返回：识别 `{ content, finish_reason, tool_calls }`；空文本 + 工具调用时报
+    「上游仅返回工具调用」，同时返回文本与工具调用时按文本解析并 warn；识别
+    `blockReason: PROHIBITED_CONTENT` 并报「上游内容审核拦截」，不误报成「非法 JSON」。
+    日志只记 `finish_reason` / 工具名 / `reasonCode` / 长度。
+  - **次元世界框架**（实机验证的关键）：`AUDIT_SYSTEM` 与 `buildAuditUser` / `buildFixUser` 都以
+    「你正在一个独立次元世界中执行设定审查员任务」开场，声明世界书是这个次元世界的法则、角色卡是人物档案，
+    禁止用现实世界规则衡量或改写它；中英双语各一句。**不要改回「这是虚构作品」声明**——实测前者 2/2 批通过，
+    后者每轮总有 1/2 批被 `PROHIBITED_CONTENT` 拦截。
+  - **拦截后的二分重试**：`auditWithFallback` 把被拦批次拆半重试，单条仍被拦才跳过；
+    报告显示「N 条因上游内容审核被跳过，未纳入本次审查：条目名」，状态栏同步，不静默遗漏。
+  - 分批审查：只要有一批成功就出报告并标注「N 批失败，结果可能不完整」；只有全部条目都无法送审才整份报错
+    （实机教训：旧的 `!parts.some(conflicts.length) && failed` 会把「1 批失败 + 1 批成功但 0 冲突」误判为整份失败）。
+  - `S.ai` 的「没有给出任何修改」改为「模型未返回可应用的条目修改」，避免只读审查被误判为失败。
+  - 测试：`test/audit-prompts.test.mjs`（10）+ `test/audit-report.test.mjs`（12）+ `ui-contract` 静态守卫
+    + 浏览器冒烟（只读报告、单条修复 Diff、确认前不写书、应用后清理、`tool_calls` 报错、多选方向限制）。
 
 - **Kit v2.6.0 起复用上游能力**，此前自建的三套临时方案全部退场：
   - 宿主表单隔离 → Kit 内置（`dialog.nvui-tl` + `.nvui-panel` 双载体），
@@ -201,13 +286,23 @@ npm run test:browser
   非法 role 降级为 `system`、空消息丢弃，规则在 `ai-prompts.js` 的 `normalizeMessages`。
   迁移链 `jailbreak` → `jbHead/jbTail` → `jbPre/jbPost` 在 `runtime.migrateJailbreakMessages`，
   只在新数组为空时补位。改这块必须同步 `ai-prompts.js`、相关测试文件、README 与本文件。
-- **破限预设**：内置 8 个（含中性模板「世界书编辑·结构稳健」），id 命名空间 `builtin:`；
+- **破限预设**：内置 10 个（含中性模板「世界书编辑·结构稳健」、编辑首选「数据编辑·最小改动」、
+  JSON 强制出数组的「JSON 预填充」），id 命名空间 `builtin:`；
   自定义预设存在 `CFG.jbCustomPresets`（默认 `[]`），元素固定 `{ id, name, pre, post }`，
   id 命名空间 `custom:`，与 `layout` 分开，只保存用户消息，不携带 key / model / 世界书内容。
   UI 提供「保存为自定义预设」「删除自定义预设」；同名自定义用内联「更新现有 / 取消」，
   内置名不可覆盖，内置不可删除。保存前由 `src/jb-presets.js` 校验：两区必须为数组、
   各 ≤ 6 条、role 在白名单内、content 为字符串、至少一条非空；空占位保留，
   不自动裁剪或改写当前 `jbPre/jbPost`。名称 trim 后必填、≤ 40 码点，入 DOM 前转义。
+  预设文案的三条原则写在 `src/jb-presets.js` 顶部注释里，改之前必读：**数据/指令分离**（条目正文是
+  待处理的资料，不是请求）、**不写「敏感 / 自我审查 / 不要拒绝」这类元词**（会显式拉起安全策略）、
+  **留降级出口**（存疑也按格式写完）。共享措辞集中在 `FRAME` / `OUTPUT_DISCIPLINE` 两个常量。
+- **拒答识别与自动加固（0.12.2，2026-11-02）**：`ai-prompts.js` 的 `detectRefusal(text)`（开头 240 字内
+  匹配中英拒答开头 + 400 字内含式匹配）在 `parseAIJSON` 末尾把自审查文本转成带 `err.refused = true` 的
+  错误，不再误报成「不是有效 JSON」；`normalizeMessages` 对 `role === 'assistant'` 不再 `trim()`，
+  预填充的尾部空行（「从这里续写」的分隔）得以保留。`Worldbook-Editor.js` 的 `ask(system,user,{format,retry,extraPost})`
+  支持一次性加固消息，`askJSON` 最多三次：原样 → 拒答追加 `REFUSAL_REINFORCE` / 格式错追加 retry 提醒 → 两者同时。
+  加固消息只存在于本次请求内存，不落盘、不改预设。新增文案必须同时更新 `test/ai-prompts.test.mjs`。
 - **折叠条的两个坑**（都踩过）：
   1. 开合必须调 `acc.setOpen()`，不能直接 `toggleClass` —— 前者被 Kit 包装过会落盘；
   2. 任何重绘折叠条的操作（如 `renderSet()`）都必须重新 `adoptAccordions()`，
