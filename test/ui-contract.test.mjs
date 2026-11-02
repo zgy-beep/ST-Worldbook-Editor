@@ -13,7 +13,7 @@ const trackedFiles = () => execSync('git ls-files --cached --others --exclude-st
 
 test('extension manifest references local assets and exported lifecycle hooks',async()=>{
   const manifest=JSON.parse(read('manifest.json'));
-  assert.equal(manifest.version,'0.12.6');
+  assert.equal(manifest.version,'0.12.7');
   for(const key of ['js','css']) assert.ok(existsSync(new URL('../'+manifest[key],import.meta.url)));
   const source=read(manifest.js);
   for(const hook of Object.values(manifest.hooks)) assert.match(source,new RegExp(`export (?:async )?function ${hook}\\(`));
@@ -251,11 +251,15 @@ test('Wave 3 contracts are wired',()=>{
   assert.match(editor,/wbe-jbdiff/);
   assert.match(editor,/jbapplygo/);
   assert.match(editor,/jbcleargo/);
-  // 0.12.6：记住上次的 AI 范围（白名单校验后再恢复，避免脏值）+ 两区小字说明
+  // 0.12.7：记住上次的 AI 范围（白名单校验后再恢复，避免脏值）+ 两区小字说明
   assert.match(editor,/const AI_SCOPES = \['cur', 'sel', 'all', 'new'\]/);
   assert.match(editor,/AI_SCOPES\.includes\(CFG\.aiScope\)/);
-  assert.match(editor,/if \(AI_SCOPES\.includes\(a\.scope\) && CFG\.aiScope !== a\.scope\)/);
+  assert.match(editor,/if \(CFG\.aiScope !== a\.scope\) \{ CFG\.aiScope = a\.scope; saveCfg\(\); \}/);
   assert.match(editor,/wbe-jbhint-\$\{kind\}/);
+  // 0.12.7：新建专属字段折进范围，切换统一走 applyAIScope
+  assert.match(editor,/id="wbe-ai-newmeta"/);
+  assert.match(editor,/function applyAIScope\(v\)/);
+  assert.match(editor,/\$\('#wbe-ai-newmeta', root\)\.prop\('hidden', v !== 'new'\)/);
   // G15：配置备份（不含密钥），校验逻辑放在 jb-presets 纯函数
   assert.match(editor,/wbe-acc-backup/);
   assert.match(editor,/buildConfigBundle/);
@@ -274,7 +278,7 @@ test('AI 审查（只读）与快速修复契约已接入（issue #1）',()=>{
   assert.match(editor,/audit: \{/);
   assert.match(editor,/wbe-acc-audit/);
   assert.match(editor,/data-a="auditgo"/);
-  // 0.12.6：审查区并入 AI 页的「查冲突」模式（工具页只留本地能力）
+  // 0.12.7：审查区并入 AI 页的「查冲突」模式（工具页只留本地能力）
   assert.match(editor,/data-a="aimode"/);
   assert.match(editor,/id="wbe-ai-audit"/);
   assert.match(editor,/id="wbe-ai-edit"/);

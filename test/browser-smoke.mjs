@@ -896,6 +896,11 @@ try {
   await page.locator('[name=scope]').selectOption('sel');
   // 0.12.6：手动改范围会落盘，下次打开沿用
   assert.equal(await page.evaluate(() => settings.st_worldbook_editor.aiScope), 'sel', '范围选择未持久化');
+  // 0.12.7：「新建时」的分组 / 位置只在新建范围出现，其余范围折叠
+  assert.equal(await page.locator('#wbe-ai-newmeta').isVisible(), false, '非新建范围不该显示新建专属字段');
+  await page.locator('[name=scope]').selectOption('new');
+  assert.equal(await page.locator('#wbe-ai-newmeta').isVisible(), true, '新建范围应显示分组与位置');
+  await page.locator('[name=scope]').selectOption('sel');
   await page.locator('[name=instr]').fill('批量润色');
   const callBase = await page.evaluate(() => calls.length);
   await page.evaluate(n => { failCall = n + 2; }, callBase);

@@ -6,7 +6,7 @@
 ## 项目是什么
 
 SillyTavern 世界书编辑器（Worldbook Editor），以**标准前端扩展**形式运行在世界书（Lorebook）管理上。
-当前版本 `0.12.6`，宿主最低版本 `1.17.0`。
+当前版本 `0.12.7`，宿主最低版本 `1.17.0`。
 
 不是脚本库插件，不要求把代码粘进酒馆助手脚本库。通过 `manifest.json` 声明入口与生命周期钩子，
 由 SillyTavern 扩展管理器加载。
@@ -192,6 +192,13 @@ npm run test:browser
   `.wbe-help`（三步编号列表 `.wbe-step` + 两列快捷键 `.wbe-kbd-grid`（`kbd` 键帽）+ 术语定义表 `.wbe-terms`），
   窄屏 ≤600px 自动单列；冒烟断言 3 步骤 / 5 条术语 / 快捷键两列（0.12.0 起快捷键为 6 行）；实机截图确认。
 
+- **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
+  现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
+  （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
+  否则字段显隐会与真实范围脱节。`aicur` / `aibatch` / 指令 chip 的 `p.scope` / 勾选变化的自动切换 / 切页
+  （`syncActiveTab` 与 `prepTab`）都已改为调用它。
+  **CSS 坑**：`.wbe-grid2` 自己写了 `display: grid`，会盖掉 UA 的 `[hidden]`，
+  所以 `src/styles/style.css` 必须补 `#wbe-overlay .wbe-grid2[hidden] { display: none; }`，否则隐藏属性形同虚设（冒烟就是这么红的）。
 - **AI 范围记忆与破限页小字（0.12.6，2026-11-03）**：`DEFAULT_SETTINGS` 新增 `aiScope`（默认 `cur`），
   `Worldbook-Editor.js` 顶部 `AI_SCOPES = ['cur', 'sel', 'all', 'new']` 白名单校验后才恢复 `S.ai.scope`；
   `aiSync` 的 `scope` 分支在用户手动改范围时写 `CFG.aiScope` 并 `saveCfg()`，**勾选变化引起的自动切换不落盘**

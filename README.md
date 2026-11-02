@@ -4,7 +4,13 @@
 
 本扩展不再要求把整段脚本粘贴进酒馆助手的脚本库。它通过 `manifest.json` 声明入口、样式和生命周期钩子，可由 SillyTavern 扩展管理器安装；界面与运行时资源全部随扩展本地提供，不依赖网络 CDN。
 
-当前版本：`0.12.6`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+当前版本：`0.12.7`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+
+## 0.12.7 只在你需要时出现的字段
+
+- AI 页的「分组」「位置」两项只服务「新建条目」范围，现在默认收起；把范围切到「新建条目」才展开。
+  折叠容器自带 `display: grid`，会盖掉浏览器的 `[hidden]`，所以样式里补了对应的 `#wbe-overlay .wbe-grid2[hidden]` 规则，否则会一直显示。
+  范围切换统一走 `applyAIScope()` 一个入口，下拉框、内存状态与字段显隐不会再出现「选了新建但字段没出来」的错位。
 
 ## 0.12.6 记住你上次的选择
 

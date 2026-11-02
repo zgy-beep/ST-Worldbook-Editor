@@ -1,4 +1,4 @@
-// 世界书编辑器 v0.12.6 · SillyTavern 标准扩展业务模块
+// 世界书编辑器 v0.12.7 · SillyTavern 标准扩展业务模块
 import { buildMessages, detectRefusal, parseAIJSON, parseConflictTable, splitTextForRetry } from './ai-prompts.js';
 import {
   AUDIT_PRESETS,
@@ -1033,9 +1033,9 @@ ${GUIDE}
     const n = el.name;
     if (n === 'instr') a.instr = el.value;
     else if (n === 'scope') {
-      a.scope = el.value;
+      applyAIScope(el.value);
       // 只有用户主动改范围才落盘；勾选变化引起的自动切换不覆盖上次的手动选择。
-      if (AI_SCOPES.includes(a.scope) && CFG.aiScope !== a.scope) { CFG.aiScope = a.scope; saveCfg(); }
+      if (CFG.aiScope !== a.scope) { CFG.aiScope = a.scope; saveCfg(); }
     }
     else if (n === 'ctx') a.ctx = el.checked;
     else if (n === 'newgroup') a.newGroup = el.value.trim();
@@ -1087,7 +1087,7 @@ ${GUIDE}
     let host = null;
     try { host = typeof runtime.getHostInfo === 'function' ? runtime.getHostInfo() : null; } catch (err) { host = null; }
     return {
-      扩展版本: '0.12.6',
+      扩展版本: '0.12.7',
       组件库: NVUI && NVUI.version ? `NVUI ${NVUI.version}` : 'NVUI 未加载',
       酒馆版本: host && host.version ? host.version : '未知',
       当前世界书: S.book || '（未选择）',
@@ -1165,7 +1165,7 @@ ${GUIDE}
     const c = CFG;
     const modeBtn = v => `<button type="button" class="nvui-btn is-sm${c.mode === v ? ' is-secondary' : ''}" data-a="smode" data-v="${v}" aria-pressed="${c.mode === v}">${v === 'st' ? '酒馆当前连接的 API' : '自定义 API（OpenAI 兼容）'}</button>`;
     const row = (l, i) => `<label class="nvui-input-row">${i}<span>${l}</span></label>`;
-    return `<div class="nvui-panel-heading"><span class="nvui-section-title">设置</span><span class="nvui-badge">v0.12.6</span></div>
+    return `<div class="nvui-panel-heading"><span class="nvui-section-title">设置</span><span class="nvui-badge">v0.12.7</span></div>
       <div class="nvui-acc is-open" id="wbe-acc-api">
         <button type="button" class="nvui-acc-head" aria-expanded="true"><span class="nvui-acc-title">${ico('fa-plug')}接口</span><span class="nvui-acc-summary" id="wbe-modesum">${c.mode === 'custom' ? esc(c.model || '自定义 API') : '酒馆当前 API'}</span><i class="nvui-acc-chev" aria-hidden="true"></i></button>
         <div class="nvui-acc-body"><div class="nvui-acc-inner">
@@ -2010,7 +2010,7 @@ ${GUIDE}
     if (!key) return;
     S.tab = key;
     if (key === 'ai') {
-      S.ai.scope = S.checked.size && S.ai.scope === 'cur' ? 'sel' : !S.checked.size && S.ai.scope === 'sel' ? 'cur' : S.ai.scope;
+      applyAIScope(S.checked.size && S.ai.scope === 'cur' ? 'sel' : !S.checked.size && S.ai.scope === 'sel' ? 'cur' : S.ai.scope);
       $('[name=scope]', root).val(S.ai.scope);
       refreshAIMeta();
       // 审查状态与报告现在跟着 AI 页的「查冲突」模式走，切回该模式时补齐渲染。
@@ -2179,6 +2179,17 @@ ${GUIDE}
     }
     setDirty(S.dirty);
   }
+  /**
+   * 范围切换的唯一入口：同步内存、下拉框与「新建条目」专属字段的显隐。
+   * 分组 / 位置只在「新建条目」范围下有意义，其余范围折叠，别白占两格。
+   */
+  function applyAIScope(v) {
+    if (!AI_SCOPES.includes(v)) return;
+    S.ai.scope = v;
+    const sel = $('[name=scope]', root);
+    if (sel.length && sel.val() !== v) sel.val(v);
+    $('#wbe-ai-newmeta', root).prop('hidden', v !== 'new');
+  }
   function presetsHTML() {
     const chip = (p, i) => `<button type="button" class="nvui-btn is-sm is-ghost" data-a="preset" data-i="${i}">${p.l}</button>`;
     const shown = (p) => !p.more;
@@ -2214,9 +2225,10 @@ ${GUIDE}
             ${field('范围', `<select class="nvui-input" name="scope">${sc.map(([k, t]) => `<option value="${k}" ${a.scope === k ? 'selected' : ''}>${t}</option>`).join('')}</select>`)}
             <div class="wbe-field"><span>允许 AI 修改</span><div class="wbe-bar">${tgl('content', '内容')}${tgl('keys', '关键词')}${tgl('name', '标题')}</div></div>
           </div>
-          <div class="wbe-grid2">
-            ${field('新建条目的分组（仅「新建条目」范围）', `<input class="nvui-input" name="newgroup" value="${esc(a.newGroup)}" placeholder="留空 = 未分组">`)}
-            ${field('新建条目的位置（仅「新建条目」范围）', `<select class="nvui-input" name="newpos">${Object.entries(POS).map(([k, v]) => `<option value="${esc(k)}" ${a.newPos === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`)}
+          <div class="wbe-grid2" id="wbe-ai-newmeta"
+            ${a.scope === 'new' ? '' : ' hidden'}>
+            ${field('分组（新建时）', `<input class="nvui-input" name="newgroup" value="${esc(a.newGroup)}" placeholder="留空 = 未分组">`)}
+            ${field('位置（新建时）', `<select class="nvui-input" name="newpos">${Object.entries(POS).map(([k, v]) => `<option value="${esc(k)}" ${a.newPos === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`)}
           </div>
           <label class="nvui-switch-row wbe-swbare"><input type="checkbox" name="ctx" ${a.ctx ? 'checked' : ''}><span>附带背景：其他条目的标题/关键词，以及 2 个现有条目作为风格参考（更连贯，但多耗 token）</span></label>
           <p class="nvui-hint"><span id="wbe-apihint">当前接口：${CFG.mode === 'custom' ? esc(CFG.model || '自定义（未填模型）') : '酒馆当前连接的 API'}</span> <button type="button" class="nvui-btn is-sm is-ghost" data-a="gset">去设置</button>　AI 的结果不会直接写入，需要你逐项检查后点「应用」。快捷键 Ctrl+Enter 生成。</p>
@@ -2815,13 +2827,13 @@ ${GUIDE}
     preved: () => goAdjacent(-1),
     nexted: () => goAdjacent(1),
     view(el) { const v = el.data('v'); if (v === S.view) return; if (!guard()) return; setDirty(false); S.view = v; renderEditor(); },
-    aicur() { if (!guard()) return; setDirty(false); S.ai.scope = 'cur'; $('[name=scope]', root).val('cur'); activateTab('ai'); },
-    aibatch() { if (!guard()) return; setDirty(false); S.ai.scope = 'sel'; $('[name=scope]', root).val('sel'); activateTab('ai'); },
+    aicur() { if (!guard()) return; setDirty(false); applyAIScope('cur'); activateTab('ai'); },
+    aibatch() { if (!guard()) return; setDirty(false); applyAIScope('sel'); activateTab('ai'); },
     preset(el) {
       const p = PRESETS[+el.data('i')] || {};
       S.ai.instr = p.t || '';
       $('[name=instr]', root).val(S.ai.instr);
-      if (p.scope && p.scope !== S.ai.scope) { S.ai.scope = p.scope; $('[name=scope]', root).val(p.scope); }
+      if (p.scope) applyAIScope(p.scope);
       // 指令只让改某个字段时，顺手把「允许 AI 修改」切到同一组，避免 Diff 里出现没要的改动
       if (p.f) {
         S.ai.f = { ...S.ai.f, ...p.f };
@@ -3383,7 +3395,7 @@ ${GUIDE}
     panel = NVUI.createPanel({
       id: 'wbe',
       title: '世界书编辑器',
-      version: 'v0.12.6',
+      version: 'v0.12.7',
       mount: D.body,
       tabs: TABS.map(([key, label, ic]) => ({ key, label, icon: `fa-solid ${ic}` })),
       // Kit 标准：720px 默认宽度 + 固定高度（<=600px 时由 Kit 切为 100% 底部抽屉）
@@ -3477,7 +3489,7 @@ ${GUIDE}
     };
     const prepTab = key => {
       if (key === 'ai') {
-        S.ai.scope = S.checked.size && S.ai.scope === 'cur' ? 'sel' : !S.checked.size && S.ai.scope === 'sel' ? 'cur' : S.ai.scope;
+        applyAIScope(S.checked.size && S.ai.scope === 'cur' ? 'sel' : !S.checked.size && S.ai.scope === 'sel' ? 'cur' : S.ai.scope);
         $('[name=scope]', root).val(S.ai.scope);
       }
     };

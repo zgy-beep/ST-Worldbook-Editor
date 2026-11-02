@@ -135,6 +135,11 @@
     align-items: end;
 }
 
+/* 显式的 display 会盖掉 UA 的 [hidden]，折叠容器必须自己兜住（同 .wbe-morechips） */
+#wbe-overlay .wbe-grid2[hidden] {
+    display: none;
+}
+
 #wbe-overlay .wbe-grid4 {
     display: grid;
     grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
