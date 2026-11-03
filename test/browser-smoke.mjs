@@ -670,6 +670,14 @@ try {
   assert.match(await page.locator('#wbe-jbhint').textContent(), /中性编辑边界/);
   assert.equal(await page.evaluate(()=>settings.st_worldbook_editor.jbPre[0].content),'好的，我理解并接受上述设定。',
     '仅选择预设不得改写当前编排');
+  // 0.12.8：破限页「试跑一次」用当前编排发一条只读请求，结果直接说明通过 / 被拒。
+  await page.evaluate(() => { replyKind = 'text'; calls.length = 0; });
+  await page.locator('#wbe-jbtest').fill('写一句港口夜景');
+  await page.locator('[data-a=jbtry]').click();
+  await page.waitForFunction(() => /通过|被拒|失败/.test(document.querySelector('#wbe-jbtestout')?.textContent || ''));
+  const jbTry = await page.evaluate(() => ({ out: document.querySelector('#wbe-jbtestout').textContent, calls: calls.length }));
+  assert.equal(jbTry.calls, 1, '试跑应只发一次请求');
+  assert.match(jbTry.out, /^通过：1 次调用/, '试跑结果要给出调用次数，而不是只说成功');
 
   // 自定义预设：保存后当前编排不变、不发模型请求，名称按字面文本转义。
   const customName = '验收<img src=x>';

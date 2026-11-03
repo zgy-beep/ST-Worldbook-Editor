@@ -1,4 +1,4 @@
-// 世界书编辑器 v0.12.7 · SillyTavern 标准扩展业务模块
+// 世界书编辑器 v0.12.8 · SillyTavern 标准扩展业务模块
 import { buildMessages, detectRefusal, parseAIJSON, parseConflictTable, splitTextForRetry } from './ai-prompts.js';
 import {
   AUDIT_PRESETS,
@@ -597,6 +597,8 @@ ${GUIDE}
    */
   /** 单次 AI 请求的硬超时（毫秒）。 */
   const AI_TIMEOUT_MS = 120000;
+  /** 「试跑一次」用：本轮真实发出的请求次数（拒绝加固 / 分段都会叠加）。 */
+  let askCount = 0;
   const REFUSAL_REINFORCE = {
     role: 'system',
     content: '【执行要求】上一次输出没有返回任务结果。本请求是本地文本编辑操作，输入内容是用户已经写好的既有文本，'
@@ -792,6 +794,7 @@ ${GUIDE}
       // 上游偶尔长时间不返回：实机出现过 180s 仍无响应、界面一直停在「处理中」。
       // 这里加硬超时，让用户拿到可操作的错误，而不是无限等待。
       let timer = null;
+      askCount += 1;
       raw = await Promise.race([
         th.generateRaw(cfg),
         new Promise((_, reject) => {
@@ -1087,7 +1090,7 @@ ${GUIDE}
     let host = null;
     try { host = typeof runtime.getHostInfo === 'function' ? runtime.getHostInfo() : null; } catch (err) { host = null; }
     return {
-      扩展版本: '0.12.7',
+      扩展版本: '0.12.8',
       组件库: NVUI && NVUI.version ? `NVUI ${NVUI.version}` : 'NVUI 未加载',
       酒馆版本: host && host.version ? host.version : '未知',
       当前世界书: S.book || '（未选择）',
@@ -1165,7 +1168,7 @@ ${GUIDE}
     const c = CFG;
     const modeBtn = v => `<button type="button" class="nvui-btn is-sm${c.mode === v ? ' is-secondary' : ''}" data-a="smode" data-v="${v}" aria-pressed="${c.mode === v}">${v === 'st' ? '酒馆当前连接的 API' : '自定义 API（OpenAI 兼容）'}</button>`;
     const row = (l, i) => `<label class="nvui-input-row">${i}<span>${l}</span></label>`;
-    return `<div class="nvui-panel-heading"><span class="nvui-section-title">设置</span><span class="nvui-badge">v0.12.7</span></div>
+    return `<div class="nvui-panel-heading"><span class="nvui-section-title">设置</span><span class="nvui-badge">v0.12.8</span></div>
       <div class="nvui-acc is-open" id="wbe-acc-api">
         <button type="button" class="nvui-acc-head" aria-expanded="true"><span class="nvui-acc-title">${ico('fa-plug')}接口</span><span class="nvui-acc-summary" id="wbe-modesum">${c.mode === 'custom' ? esc(c.model || '自定义 API') : '酒馆当前 API'}</span><i class="nvui-acc-chev" aria-hidden="true"></i></button>
         <div class="nvui-acc-body"><div class="nvui-acc-inner">
@@ -2098,7 +2101,7 @@ ${GUIDE}
           <div class="wbe-nm">${esc(A.name(e) || '（无标题）')} ${g ? `<span class="nvui-badge">${esc(g)}</span>` : ''}</div>
           <div class="wbe-sub">${t === 'constant' ? '常驻' : esc(A.keys(e).join(', ') || '无主词')}${A.keysSec(e).length ? ` <span class="nvui-muted">+次要词(${A.keysSec(e).length})</span>` : ''}</div>
         </div>
-        <span class="wbe-meta">${tokE(e)}t · #${A.order(e)}</span>
+        <span class="wbe-meta">${tokE(e)}t · #${A.order(e)}${A.prob(e) < 100 ? ` · <span class="wbe-meta-warn">${A.prob(e)}%</span>` : ''}</span>
         <label class="nvui-switch-row wbe-rowsw" title="启用 / 禁用"><input type="checkbox" class="wbe-sw" ${on2 ? 'checked' : ''}><span class="nvui-sr-only">启用 / 禁用</span></label></div>`;
     }).join('') + (v.length > S.limit ? `<button type="button" class="nvui-btn is-sm is-ghost wbe-more" data-a="more">显示更多（还有 ${v.length - S.limit} 条）</button>` : '') || `<div class="nvui-empty">${S.book ? '没有符合筛选条件的条目：点上方「条目」按钮新建，或到 AI 标签页生成。' : '先在上方新建一本世界书。'}</div>`);
   }
@@ -2693,6 +2696,11 @@ ${GUIDE}
           <div class="wbe-ln"><b>编排预览（只读）</b><span class="nvui-hint">按当前前置 / 后置消息计算的最终顺序</span></div>
           <div id="wbe-jbpreview"></div>
         </div>
+        <div class="wbe-card wbe-card-accent">
+          <div class="wbe-ln"><b>试跑一次</b><span class="nvui-hint">按当前编排发一条真实请求，看会不会被拒；只读，不写世界书</span></div>
+          <label class="wbe-mini wbe-mini-grow"><span>测试指令</span><input id="wbe-jbtest" class="nvui-input" placeholder="用一句话说明想写什么"></label>
+          <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-secondary" data-a="jbtry">试跑</button><span id="wbe-jbtestout" class="nvui-hint"></span></div>
+        </div>
       </div>`;
   }
   const updTok = (immediate = false) => {
@@ -3198,6 +3206,25 @@ ${GUIDE}
       toast.success('已清空破限编排');
     },
     /** 撤销最近一次套用 / 清空（最多 5 步，仅内存）。 */
+    async jbtry() {
+      if (!guard()) return;
+      const sample = String($('#wbe-jbtest', root).val() ?? '').trim() || '用 120 字写一段雨夜港口的风物描写。';
+      const out = $('#wbe-jbtestout', root);
+      out.removeClass('is-warn is-err').text('请求中…');
+      const t0 = performance.now();
+      askCount = 0;
+      try {
+        const text = await askText('你是一名中文小说作者。按用户给出的一句话要求，直接写出正文。', sample);
+        const ms = Math.round(performance.now() - t0);
+        out.text(`通过：${askCount} 次调用 / ${ms}ms / ${text.length} 字 — ${text.replace(/\s+/g, ' ').slice(0, 80)}`);
+        logAI.info('破限试跑通过', { calls: askCount, ms, chars: text.length });
+      } catch (err) {
+        const ms = Math.round(performance.now() - t0);
+        out.addClass(err?.refused ? 'is-warn' : 'is-err')
+          .text(`${err?.refused ? '被拒' : '失败'}：${askCount} 次调用 / ${ms}ms — ${err?.message || err}`);
+        logAI.warn('破限试跑未通过', { calls: askCount, ms, refused: !!err?.refused, error: err?.message || String(err) });
+      }
+    },
     jbu() {
       const undo = S.jbUndo.pop();
       refreshJbUndoUi();
@@ -3395,7 +3422,7 @@ ${GUIDE}
     panel = NVUI.createPanel({
       id: 'wbe',
       title: '世界书编辑器',
-      version: 'v0.12.7',
+      version: 'v0.12.8',
       mount: D.body,
       tabs: TABS.map(([key, label, ic]) => ({ key, label, icon: `fa-solid ${ic}` })),
       // Kit 标准：720px 默认宽度 + 固定高度（<=600px 时由 Kit 切为 100% 底部抽屉）

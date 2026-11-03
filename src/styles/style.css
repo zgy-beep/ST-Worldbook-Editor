@@ -345,6 +345,19 @@
     white-space: nowrap;
 }
 
+/* 概率 < 100 的条目在列表里直接标出来：否则「为什么这条没触发」只能点进去查 */
+#wbe-overlay .wbe-meta-warn {
+    color: var(--nvui-warn);
+}
+
+#wbe-overlay #wbe-jbtestout.is-warn {
+    color: var(--nvui-warn);
+}
+
+#wbe-overlay #wbe-jbtestout.is-err {
+    color: var(--nvui-danger);
+}
+
 #wbe-overlay .wbe-more {
     width: 100%;
     margin: var(--nvui-space-1) 0;
