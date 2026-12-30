@@ -52,6 +52,23 @@ export function redactText(value) {
 }
 
 /**
+ * 日志消息摘要：剥掉可能携带模型原文的「原文：…」尾段、压缩空白并截断。
+ * 调用方（如 Worldbook-Editor）传错误消息前必须先过这一层，不能把原始 message 直接入日志。
+ */
+export function safeLogText(text, max = 160) {
+    return String(text ?? '').replace(/。?原文：[\s\S]*$/, '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** 把 Error 收敛成可安全入日志的元信息（只留 name / message 摘要 / refused / timeout，不带 stack 与原文）。 */
+export function errMeta(err) {
+    if (!err) return null;
+    const meta = { name: err.name || 'Error', message: safeLogText(err.message || err) };
+    if (err.refused) meta.refused = true;
+    if (err.timeout) meta.timeout = true;
+    return meta;
+}
+
+/**
  * 把任意 detail 转成可安全打印 / 存储的普通值：
  * Error → { name, message, stack }；循环引用 → '[Circular]'；DOM 节点 → '[DOM 标签]'；
  * 敏感字段 → '***'；超深 / 超长 → 占位说明。
