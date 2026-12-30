@@ -339,6 +339,12 @@ npm run test:browser
   恢复后卡片 / 预览 / 设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设），覆盖层正常隐藏，无扩展报错。
   **实机验收坑**：恢复设置后必须 `saveSettingsDebounced()` 并等待 ≥2.5s 再关页面，否则 ST 的 debounce 可能把临时场景写进 `settings.json`
   （0.22.0 验收曾留下临时数组，已用 `data/default-user/backups/settings_default-user_20261230-163102.json` 的 `st_worldbook_editor` 恢复）。
+- **破限消息数量边界体验（0.24.0，2026-12-30）**：`refreshJbSum()` 改为按区域同步摘要与添加按钮：
+  `over = list.length - MAX_JB_MESSAGES`，`over > 0` 时摘要显示 `${list.length} 条 · 超出上限 ${over} 条`、加 `.is-warn` 与 title 提示，否则沿用 `n ? `${n} 条` : '未设置'`（n 为非空条数）；
+  `[data-a=jbadd][data-k=kind]` 在 `list.length >= MAX_JB_MESSAGES` 时 `disabled` 并设 title；`jbadd` 兜底守卫改用 `MAX_JB_MESSAGES` 常量。
+  样式 `#wbe-overlay .nvui-acc-summary.is-warn`。`previewMessagePlan` / `limit.over` 未改动。
+  测试：`ui-contract` 0.24.0 守卫（`refreshJbSum` 函数体 + `jbadd` 守卫 + CSS 选择器）、冒烟覆盖 6 条禁用添加与摘要、7 条摘要「7 条 · 超出上限 1 条」+ 警示色 + 预览警告、删除后恢复可用；测试总数 195。
+  变异验证 6 项全部捕获（摘要不标超限文案、摘要不加警示色、添加按钮不禁用、jbadd 兜底守卫失效、CSS 摘要警示色选择器改名、超限差值恒为 0）。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

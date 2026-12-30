@@ -2209,6 +2209,57 @@ try {
   await page.locator('#wbe-jbenabled').check();
   await page.waitForFunction(() => (document.querySelector('#wbe-jbpreview')?.textContent || '').includes('【任务说明 + 文风 + 内容】'));
   assert.equal((await page.locator('#wbe-jbpreview').textContent()).includes('已忽略'), false);
+  // 0.24.0：达到 6 条禁用添加按钮，旧数据 7 条时摘要标出超出上限
+  for (let i = 0; i < 6; i += 1) await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 6);
+  await page.locator('#wbe-jbpre .wbe-jbtext').last().fill('最后一条');
+  const limitUi = await page.evaluate(() => ({
+    sum: document.querySelector('#wbe-jbpresum')?.textContent,
+    warn: document.querySelector('#wbe-jbpresum')?.classList.contains('is-warn'),
+    addDisabled: document.querySelector('[data-a=jbadd][data-k=pre]')?.disabled,
+    addTitle: document.querySelector('[data-a=jbadd][data-k=pre]')?.title,
+    postAddDisabled: document.querySelector('[data-a=jbadd][data-k=post]')?.disabled,
+  }));
+  assert.equal(limitUi.sum, '1 条');
+  assert.equal(limitUi.warn, false);
+  assert.equal(limitUi.addDisabled, true, '达到 6 条时添加按钮应禁用');
+  assert.match(limitUi.addTitle, /已达到上限 6 条/);
+  assert.equal(limitUi.postAddDisabled, false, '后置区未达上限不受影响');
+  await page.evaluate(() => { document.activeElement?.blur?.(); });
+  await page.evaluate(() => {
+    settings.st_worldbook_editor.jbPre = Array.from({ length: 7 }, (_, i) => ({ role: 'system', content: `前置 ${i + 1}` }));
+  });
+  await page.locator('#wbe-jbpre .wbe-jbtext').first().fill('前置 1');
+  await page.waitForFunction(() => /超出上限 1 条/.test(document.querySelector('#wbe-jbpresum')?.textContent || ''));
+  const overUi = await page.evaluate(() => ({
+    sum: document.querySelector('#wbe-jbpresum')?.textContent,
+    warn: document.querySelector('#wbe-jbpresum')?.classList.contains('is-warn'),
+    title: document.querySelector('#wbe-jbpresum')?.getAttribute('title'),
+    addDisabled: document.querySelector('[data-a=jbadd][data-k=pre]')?.disabled,
+    preview: document.querySelector('#wbe-jbpreview')?.textContent || '',
+  }));
+  assert.equal(overUi.sum, '7 条 · 超出上限 1 条');
+  assert.equal(overUi.warn, true);
+  assert.match(overUi.title, /当前 7 条，超过上限 6 条/);
+  assert.equal(overUi.addDisabled, true, '超出上限时仍禁用添加');
+  assert.match(overUi.preview, /前置区有 7 条消息，超出上限 6 条/);
+  await page.evaluate(() => { document.activeElement?.blur?.(); });
+  await page.evaluate(() => {
+    settings.st_worldbook_editor.jbPre = [{ role: 'system', content: '清理' }];
+    settings.st_worldbook_editor.jbPost = [];
+  });
+  await page.locator('#wbe-jbpre [data-a=jbdel][data-i="0"]').first().click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0);
+  const afterLimitUi = await page.evaluate(() => ({
+    sum: document.querySelector('#wbe-jbpresum')?.textContent,
+    warn: document.querySelector('#wbe-jbpresum')?.classList.contains('is-warn'),
+    addDisabled: document.querySelector('[data-a=jbadd][data-k=pre]')?.disabled,
+    preview: document.querySelector('#wbe-jbpreview')?.textContent || '',
+  }));
+  assert.equal(afterLimitUi.sum, '未设置');
+  assert.equal(afterLimitUi.warn, false);
+  assert.equal(afterLimitUi.addDisabled, false, '删除到上限以下后添加按钮恢复可用');
+  assert.equal(afterLimitUi.preview.includes('超出上限'), false);
   // 0.12.6：两区各有一行「这是排在哪儿的话」
   assert.match(await page.locator('#wbe-jbhint-pre').textContent(), /任务之前说的话/);
   assert.match(await page.locator('#wbe-jbhint-post').textContent(), /输出格式之前说的话/);

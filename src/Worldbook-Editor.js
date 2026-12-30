@@ -3237,7 +3237,18 @@ ${GUIDE}
     for (const kind of ['pre', 'post']) {
       const list = jbList(kind);
       const n = list.filter(m => String(m.content || '').trim()).length;
-      $(`#${jbRegion(kind).sum}`, root).text(n ? `${n} 条` : '未设置');
+      const over = list.length - MAX_JB_MESSAGES;
+      $(`#${jbRegion(kind).sum}`, root)
+        .text(over > 0 ? `${list.length} 条 · 超出上限 ${over} 条` : (n ? `${n} 条` : '未设置'))
+        .toggleClass('is-warn', over > 0)
+        .attr('title', over > 0 ? `当前 ${list.length} 条，超过上限 ${MAX_JB_MESSAGES} 条；发送层不会截断，请删除多余消息` : '');
+      const add = $(`[data-a=jbadd][data-k=${kind}]`, root);
+      if (add.length) {
+        add.prop('disabled', list.length >= MAX_JB_MESSAGES)
+          .attr('title', list.length >= MAX_JB_MESSAGES
+            ? `已达到上限 ${MAX_JB_MESSAGES} 条，删除多余消息后才能继续添加`
+            : '');
+      }
     }
     refreshJbCardStates();
     renderJbPreview();
@@ -4377,7 +4388,7 @@ ${GUIDE}
       if (kind !== 'pre' && kind !== 'post') return;
       if (!Array.isArray(jbRaw(kind))) return toast.error('该区域当前不是消息数组，无法添加；请先修正配置。');
       const list = jbList(kind);
-      if (list.length >= 6) return toast.warning('每个区域最多 6 条消息，再多会明显推高 token');
+      if (list.length >= MAX_JB_MESSAGES) return toast.warning(`每个区域最多 ${MAX_JB_MESSAGES} 条消息，再多会明显推高 token`);
       list.push({ role: 'system', content: '' });
       saveCfg();
       invalidateJbPresetUpdate();

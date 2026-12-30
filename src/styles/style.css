@@ -375,6 +375,11 @@
     margin-right: 0;
 }
 
+/* 前置 / 后置条数摘要超限时用警示色（0.24.0） */
+#wbe-overlay .nvui-acc-summary.is-warn {
+    color: var(--nvui-warn);
+}
+
 #wbe-overlay .wbe-grip:hover {
     color: var(--nvui-text);
 }

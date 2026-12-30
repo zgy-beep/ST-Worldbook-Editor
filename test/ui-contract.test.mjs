@@ -599,6 +599,18 @@ test('0.23.0 jailbreak message cards show send-state badges from pure function',
   assert.match(css,/#wbe-overlay \.wbe-jbmsg-head \.wbe-jbstate\s*\{/);
 });
 
+test('0.24.0 jailbreak message count boundary marks over-limit summary and disables add',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const css=read('src/styles/style.css');
+  const sumBody=editor.match(/function refreshJbSum\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(sumBody,/超出上限 \$\{over\} 条/);
+  assert.match(sumBody,/toggleClass\('is-warn', over > 0\)/);
+  assert.match(sumBody,/prop\('disabled', list\.length >= MAX_JB_MESSAGES\)/);
+  assert.match(sumBody,/已达到上限 \$\{MAX_JB_MESSAGES\} 条，删除多余消息后才能继续添加/);
+  assert.match(editor,/if \(list\.length >= MAX_JB_MESSAGES\) return toast\.warning/);
+  assert.match(css,/#wbe-overlay \.nvui-acc-summary\.is-warn\s*\{/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用
