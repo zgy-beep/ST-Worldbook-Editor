@@ -657,6 +657,29 @@ test('0.26.0 non-array jailbreak config can be repaired with undo safety',()=>{
   assert.match(editor,/请先点「修复为空数组」/);
 });
 
+test('0.27.0 jailbreak message cards restore focus, selection and scroll after structural actions',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  assert.match(editor,/let jbLastFocus = null;/);
+  assert.match(editor,/root\.on\('focusin focusout select', '\.wbe-jbrole, \.wbe-jbtext'/);
+  const revealBody=editor.match(/function revealJbEl\(el\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(revealBody,/body\.scrollTop \+= r\.top - b\.top - 8/);
+  assert.match(revealBody,/body\.scrollTop \+= r\.bottom - b\.bottom \+ 8/);
+  const focusBody=editor.match(/function focusJbField\(kind, index, field, sel, scrollTop\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(focusBody,/body\.scrollTop = scrollTop/);
+  assert.match(focusBody,/el\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(focusBody,/el\.setSelectionRange\(Math\.min\(a, b\), Math\.max\(a, b\)\)/);
+  assert.match(focusBody,/\[data-a=jbadd\]\[data-k=\$\{kind\}\]/);
+  const addBody=editor.match(/jbadd\(el\) \{[\s\S]*?\n    \}/)?.[0] || '';
+  assert.match(addBody,/captureJbScroll\(\)/);
+  assert.match(addBody,/focusJbField\(kind, list\.length - 1, 'text', null, scrollTop\)/);
+  const delBody=editor.match(/jbdel\(el\) \{[\s\S]*?\n    \}/)?.[0] || '';
+  assert.match(delBody,/captureJbScroll\(\)/);
+  assert.match(delBody,/focusJbField\(kind, list\.length \? Math\.min\(i, list\.length - 1\) : -1, 'text', null, scrollTop\)/);
+  const moveBody=editor.match(/jbmove\(el\) \{[\s\S]*?\n    \}/)?.[0] || '';
+  assert.match(moveBody,/jbLastFocus && jbLastFocus\.kind === kind && jbLastFocus\.index === i/);
+  assert.match(moveBody,/focusJbField\(kind, j, follow \? follow\.field : 'text'/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

@@ -3378,6 +3378,44 @@ ${GUIDE}
     host.html(jbCards(kind));
     refreshJbSum();
   }
+  /** 0.27.0：最近一次破限卡片焦点（kind / index / 字段 / 选区），结构操作后据此恢复焦点。 */
+  let jbLastFocus = null;
+  function captureJbScroll() {
+    return panel && panel.body ? panel.body.scrollTop : 0;
+  }
+  /** 最小必要位移：只把目标元素带进 .nvui-panel-body 可视区，避免 scrollIntoView 的多层滚动。 */
+  function revealJbEl(el) {
+    const body = panel && panel.body;
+    if (!body || !el) return;
+    const r = el.getBoundingClientRect();
+    const b = body.getBoundingClientRect();
+    if (r.top < b.top) body.scrollTop += r.top - b.top - 8;
+    else if (r.bottom > b.bottom) body.scrollTop += r.bottom - b.bottom + 8;
+  }
+  /** 结构操作后恢复滚动并聚焦目标卡片字段（无目标卡片时回退到该区添加按钮）。 */
+  function focusJbField(kind, index, field, sel, scrollTop) {
+    const body = panel && panel.body;
+    if (body && typeof scrollTop === 'number') body.scrollTop = scrollTop;
+    const host = $(`#${jbRegion(kind).host}`, root);
+    const cls = field === 'role' ? '.wbe-jbrole' : '.wbe-jbtext';
+    const el = host.find(cls).filter(function () { return +this.dataset.i === index; })[0];
+    if (el) {
+      try { el.focus({ preventScroll: true }); } catch { el.focus(); }
+      if (el.tagName === 'TEXTAREA') {
+        const len = el.value.length;
+        const a = sel ? Math.max(0, Math.min(len, sel.start)) : len;
+        const b = sel ? Math.max(0, Math.min(len, sel.end)) : len;
+        try { el.setSelectionRange(Math.min(a, b), Math.max(a, b)); } catch { /* 忽略 */ }
+      }
+      revealJbEl(el);
+      return;
+    }
+    const add = $(`[data-a=jbadd][data-k=${kind}]`, root)[0];
+    if (add) {
+      try { add.focus({ preventScroll: true }); } catch { add.focus(); }
+      revealJbEl(add);
+    }
+  }
   function jbCard(kind, msg, index, total) {
     // 前置区不提供裸 assistant：它会成为请求首条 assistant，Anthropic 端点会 400。
     // 改用合成角色「模拟已接受」，实际以 user 角色承载伪造的助手回应。
@@ -4451,14 +4489,13 @@ ${GUIDE}
       if (!Array.isArray(jbRaw(kind))) return toast.error('该区域当前不是消息数组，无法添加；请先点「修复为空数组」。');
       const list = jbList(kind);
       if (list.length >= MAX_JB_MESSAGES) return toast.warning(`每个区域最多 ${MAX_JB_MESSAGES} 条消息，再多会明显推高 token`);
+      const scrollTop = captureJbScroll();
       list.push({ role: 'system', content: '' });
       saveCfg();
       invalidateJbPresetUpdate();
       renderJb(kind);
-      // 新增后把焦点移到新卡片，省一次点击
-      const host = $(`#${jbRegion(kind).host}`, root);
-      const last = host.find('.wbe-jbtext').last();
-      if (last.length) last.trigger('focus');
+      // 新增后聚焦新卡片文本域；只做最小必要滚动，不重建已输入卡片
+      focusJbField(kind, list.length - 1, 'text', null, scrollTop);
     },
     jbdel(el) {
       const kind = el.data('k');
@@ -4466,10 +4503,13 @@ ${GUIDE}
       const list = jbList(kind);
       const i = +el.data('i');
       if (!list[i]) return;
+      const scrollTop = captureJbScroll();
       list.splice(i, 1);
       saveCfg();
       invalidateJbPresetUpdate();
       renderJb(kind);
+      // 删除后焦点：同位置的下一条 → 上一条 → 没有卡片则回退到该区添加按钮
+      focusJbField(kind, list.length ? Math.min(i, list.length - 1) : -1, 'text', null, scrollTop);
     },
     jbmove(el) {
       const kind = el.data('k');
@@ -4478,10 +4518,15 @@ ${GUIDE}
       const i = +el.data('i'), d = +el.data('d');
       const j = i + d;
       if (!list[i] || j < 0 || j >= list.length) return;
+      const scrollTop = captureJbScroll();
+      const follow = jbLastFocus && jbLastFocus.kind === kind && jbLastFocus.index === i ? jbLastFocus : null;
       [list[i], list[j]] = [list[j], list[i]];
       saveCfg();
       invalidateJbPresetUpdate();
       renderJb(kind);
+      // 排序后焦点跟随被移动的卡片；原焦点在文本域时恢复选区
+      focusJbField(kind, j, follow ? follow.field : 'text',
+        follow && follow.field === 'text' ? { start: follow.start, end: follow.end } : null, scrollTop);
     },
     async newbook() {
       const n = (prompt('新世界书名称') || '').trim(); if (!n) return;
@@ -4854,6 +4899,19 @@ ${GUIDE}
     root.on('dragend', '.wbe-jbpreset-row', function () {
       S.jbDragId = '';
       $('.wbe-jbpreset-row', root).removeClass('dragging is-dragover');
+    });
+    // 0.27.0：记录破限卡片最近一次焦点字段与选区，删除 / 排序后据此恢复焦点
+    root.on('focusin focusout select', '.wbe-jbrole, .wbe-jbtext', function () {
+      const kind = this.dataset.k;
+      if (kind !== 'pre' && kind !== 'post') return;
+      const isRole = this.classList.contains('wbe-jbrole');
+      jbLastFocus = {
+        kind,
+        index: +this.dataset.i,
+        field: isRole ? 'role' : 'text',
+        start: isRole ? 0 : this.selectionStart,
+        end: isRole ? 0 : this.selectionEnd,
+      };
     });
     root.on('input change', '.wbe-fedit :input, .wbe-fai :input, .wbe-fjb :input, .wbe-fset :input, .wbe-ftool :input', function (ev) {
       if (isRendering) return;

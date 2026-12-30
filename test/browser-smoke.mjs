@@ -2409,6 +2409,127 @@ try {
   await page.waitForFunction(() => Array.isArray(settings.st_worldbook_editor.jbPre));
   assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbPre.length), 0);
 
+  // 0.27.0：破限消息卡片新增 / 删除 / 移动后的焦点、选区与滚动恢复
+  for (let n = 0; n < 3; n += 1) {
+    await page.locator('[data-a=jbadd][data-k=pre]').click();
+    await page.waitForFunction(count => settings.st_worldbook_editor.jbPre.length === count, n + 1);
+  }
+  const addedFocus = await page.evaluate(() => ({
+    i: document.activeElement?.dataset?.i,
+    k: document.activeElement?.dataset?.k,
+    cls: document.activeElement?.className || '',
+  }));
+  assert.equal(addedFocus.k, 'pre');
+  assert.equal(addedFocus.i, '2', '新增后焦点应在最后一张卡片的文本域');
+  assert.match(addedFocus.cls, /wbe-jbtext/);
+  for (let n = 0; n < 3; n += 1) {
+    await page.locator(`#wbe-jbpre .wbe-jbtext[data-i="${n}"]`).fill(['A', 'B', 'C'][n]);
+  }
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.map(m => m.content).join(',') === 'A,B,C');
+  // 删除第 2 条（B）→ 焦点到同位置下一条（原 C，新索引 1）
+  await page.locator('#wbe-jbpre [data-a=jbdel][data-i="1"]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 2);
+  const delNext = await page.evaluate(() => ({
+    i: document.activeElement?.dataset?.i,
+    k: document.activeElement?.dataset?.k,
+    cls: document.activeElement?.className || '',
+    values: [...document.querySelectorAll('#wbe-jbpre .wbe-jbtext')].map(t => t.value),
+  }));
+  assert.equal(delNext.k, 'pre');
+  assert.equal(delNext.i, '1', '删除后焦点应到同位置下一条');
+  assert.match(delNext.cls, /wbe-jbtext/);
+  assert.deepEqual(delNext.values, ['A', 'C']);
+  // 删除最后一条（C）→ 焦点到上一条（A）
+  await page.locator('#wbe-jbpre [data-a=jbdel][data-i="1"]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 1);
+  const delPrev = await page.evaluate(() => ({
+    i: document.activeElement?.dataset?.i,
+    cls: document.activeElement?.className || '',
+    value: document.querySelector('#wbe-jbpre .wbe-jbtext')?.value,
+  }));
+  assert.equal(delPrev.i, '0', '删除最后一条后焦点应到上一条');
+  assert.match(delPrev.cls, /wbe-jbtext/);
+  assert.equal(delPrev.value, 'A');
+  // 删除唯一一条 → 焦点回退到该区「添加前置消息」按钮
+  await page.locator('#wbe-jbpre [data-a=jbdel][data-i="0"]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0);
+  const delAll = await page.evaluate(() => ({
+    action: document.activeElement?.dataset?.a,
+    k: document.activeElement?.dataset?.k,
+    empty: document.querySelector('#wbe-jbpre')?.textContent || '',
+  }));
+  assert.equal(delAll.action, 'jbadd');
+  assert.equal(delAll.k, 'pre');
+  assert.match(delAll.empty, /还没有前置消息/);
+  // 移动：新增 A / B，聚焦第 2 条并选中第 1 个字符，点「上移」→ 焦点跟随到新索引 0 且选区保持
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 1);
+  await page.locator('#wbe-jbpre .wbe-jbtext[data-i="0"]').fill('A');
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 2);
+  await page.locator('#wbe-jbpre .wbe-jbtext[data-i="1"]').fill('B');
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.map(m => m.content).join(',') === 'A,B');
+  await page.evaluate(() => {
+    const ta = document.querySelector('#wbe-jbpre .wbe-jbtext[data-i="1"]');
+    ta.focus();
+    ta.setSelectionRange(0, 1);
+  });
+  await page.locator('#wbe-jbpre [data-a=jbmove][data-i="1"][data-d="-1"]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.map(m => m.content).join(',') === 'B,A');
+  const moveFocus = await page.evaluate(() => {
+    const el = document.activeElement;
+    return {
+      i: el?.dataset?.i,
+      k: el?.dataset?.k,
+      cls: el?.className || '',
+      start: el?.selectionStart,
+      end: el?.selectionEnd,
+      value: el?.value,
+      values: [...document.querySelectorAll('#wbe-jbpre .wbe-jbtext')].map(t => t.value),
+    };
+  });
+  assert.equal(moveFocus.k, 'pre');
+  assert.equal(moveFocus.i, '0', '移动后焦点应跟随被移动卡片到新索引');
+  assert.match(moveFocus.cls, /wbe-jbtext/);
+  assert.equal(moveFocus.value, 'B');
+  assert.equal(moveFocus.start, 0);
+  assert.equal(moveFocus.end, 1, '排序后应恢复文本域选区');
+  assert.deepEqual(moveFocus.values, ['B', 'A']);
+  // 滚动保持：补满 6 条，把第 5 张卡片的上移按钮滚入视口后直接触发点击（不经过 Playwright 自动滚动）
+  for (let n = 0; n < 4; n += 1) {
+    await page.locator('[data-a=jbadd][data-k=pre]').click();
+    await page.waitForFunction(count => settings.st_worldbook_editor.jbPre.length === count, 3 + n);
+  }
+  const jbScrollBefore = await page.evaluate(() => {
+    const body = document.querySelector('.nvui-panel-body');
+    const btn = document.querySelector('#wbe-jbpre [data-a=jbmove][data-i="4"][data-d="-1"]');
+    btn.scrollIntoView({ block: 'center' });
+    return body.scrollTop;
+  });
+  assert.ok(jbScrollBefore > 0, '应能滚动到第 5 张卡片');
+  await page.evaluate(() => {
+    document.querySelector('#wbe-jbpre [data-a=jbmove][data-i="4"][data-d="-1"]').click();
+  });
+  await page.waitForFunction(() => {
+    const el = document.activeElement;
+    return el?.dataset?.k === 'pre' && el?.dataset?.i === '3';
+  });
+  const jbScrollAfter = await page.evaluate(() => ({
+    top: document.querySelector('.nvui-panel-body').scrollTop,
+    focusI: document.activeElement?.dataset?.i,
+    focusK: document.activeElement?.dataset?.k,
+  }));
+  assert.equal(jbScrollAfter.focusK, 'pre');
+  assert.equal(jbScrollAfter.focusI, '3', '被移动卡片焦点应跟随到新索引 3');
+  assert.ok(Math.abs(jbScrollAfter.top - jbScrollBefore) <= 2,
+    `排序后滚动位置应保持（前 ${jbScrollBefore} / 后 ${jbScrollAfter.top}）`);
+  // 清理：清空两区，后续流程保持空数组
+  await page.locator('[data-a=jbclear]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
+    && settings.st_worldbook_editor.jbPost.length === 0);
+
   // G12：世界书绑定可视化（fixture 提供角色卡 / 聊天绑定 API）
   const clickTab = async key => {
     const bottom = page.locator(`.nvui-bottom-nav-item[data-key="${key}"]`);
