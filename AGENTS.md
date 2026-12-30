@@ -298,6 +298,10 @@ npm run test:browser
   **jQuery `.data('k')` 对 `data-k="1"` 返回数字 1**，`jbpretry` / `syncJbPreviewUi` 必须用 `String(...) === '1'` 比较。
   测试：`test/ai-prompts.test.mjs` 新增 2 项、`ui-contract` 0.21.0 守卫（含禁止 `CFG.jbFormat` / `CFG.jbPreviewRetry`）、冒烟覆盖默认 JSON / 重试 / 纯文本 / 真实请求不受影响 / 预填充警告；测试总数 189。
   变异验证 5 项全部捕获（预览忽略 text、纯文本启用重试、去掉预填充警告、编辑器忽略格式切换、预览格式写入设置）。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实自定义预设 2 个 / 前置 4 条 / 后置 1 条）：两组切换按钮可见；
+  默认显示 JSON 契约正文与「首次」注记；切「重试」显示重试提醒正文；切纯文本显示正文契约、重试按钮禁用且无 JSON 重试正文；
+  临时 assistant 预填充在 JSON 下给出警告、切纯文本后消失；设置未写入 `jbFormat` / `jbPreviewRetry`，验收前后设置一致，
+  面板关闭后 `#wbe-overlay` 隐藏，无扩展报错。
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实自定义预设 2 个 / 命名配置 0 个）：导入 / 导出打包按钮可见；
   导出下载 `st-worldbook-editor-jb-bundle.json`（`wbe-jb-bundle` / schemaVersion 1，预设仅 `name/pre/post`，无 id / 密钥）；
   合成包预览「待导入 1 个自定义预设 / 1 个命名配置」「已跳过 6 条」，取消不改设置、焦点回导入按钮；
