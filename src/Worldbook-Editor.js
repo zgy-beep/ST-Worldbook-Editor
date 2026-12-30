@@ -2667,14 +2667,27 @@ ${GUIDE}
     if (ui.mode === 'save') {
       html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="保存自定义预设">
         <label class="wbe-field"><span>预设名称</span><input id="wbe-jbpreset-name" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：我的结构稳健编排"></label>
+        <p class="nvui-hint" id="wbe-jbpreset-summary">当前编排：前置 ${jbList('pre').length} 条 / 后置 ${jbList('post').length} 条</p>
         <p class="nvui-hint">保存当前前置 / 后置消息的完整副本，不会改变当前编排，也不会携带 API Key、模型或世界书内容；名称最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符。</p>
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
         <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbsaveconfirm">保存</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbpresetcancel">取消</button></div>
       </div>`;
     } else if (ui.mode === 'update') {
+      const old = readCustomPresets(CFG.jbCustomPresets).find(item => item.id === ui.pending?.id) || null;
+      const oldPre = old ? old.pre : [];
+      const oldPost = old ? old.post : [];
+      const nextPre = Array.isArray(ui.pending?.pre) ? ui.pending.pre : [];
+      const nextPost = Array.isArray(ui.pending?.post) ? ui.pending.post : [];
+      const changed = !old || jbDiffRows(oldPre, nextPre).length + jbDiffRows(oldPost, nextPost).length > 0;
+      const diff = !old
+        ? ''
+        : (changed
+          ? `<div id="wbe-jbpreset-diff">${jbDiffBlockHTML('前置区（任务之前）', oldPre, nextPre)}${jbDiffBlockHTML('后置区（输出契约之前）', oldPost, nextPost)}</div>`
+          : '<p class="nvui-hint" id="wbe-jbpreset-diff">内容没有变化，更新不会改动任何内容。</p>');
       html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="更新同名自定义预设" aria-live="polite">
         <div class="wbe-ln"><b>已存在同名自定义预设「${esc(ui.pending?.name || ui.name)}」</b></div>
         <p class="nvui-hint">保存会更新这个预设的前置 / 后置消息，不会改动当前编排，也不会创建同名副本。</p>
+        ${diff}
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
         <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbupdateconfirm">更新现有</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbpresetcancel">取消</button></div>
       </div>`;
@@ -3038,14 +3051,30 @@ ${GUIDE}
     if (ui.mode === 'save') {
       html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="保存命名配置">
         <label class="wbe-field"><span>配置名称</span><input id="wbe-jbprofile-name" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：世界书编辑·默认"></label>
+        <p class="nvui-hint" id="wbe-jbprofile-summary">当前编排：前置 ${jbList('pre').length} 条 / 后置 ${jbList('post').length} 条 · 启用开关：${jbEnabled() ? '开启' : '关闭'}</p>
         <p class="nvui-hint">保存当前前置 / 后置消息与启用开关，不会改动当前编排，也不会携带 API Key、模型或世界书内容；名称最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符，最多 ${JB_PROFILES_MAX} 个配置。</p>
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
         <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbsaveprofileconfirm">保存</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbprofilecancel">取消</button></div>
       </div>`;
     } else if (ui.mode === 'update') {
+      const old = readJbProfiles(CFG.jbProfiles).find(item => item.id === ui.pending?.id) || null;
+      const oldPre = old ? old.pre : [];
+      const oldPost = old ? old.post : [];
+      const nextPre = Array.isArray(ui.pending?.pre) ? ui.pending.pre : [];
+      const nextPost = Array.isArray(ui.pending?.post) ? ui.pending.post : [];
+      const oldOn = old ? old.enabled !== false : true;
+      const nextOn = ui.pending?.enabled !== false;
+      const enabledChanged = !!old && oldOn !== nextOn;
+      const changed = !old || enabledChanged || jbDiffRows(oldPre, nextPre).length + jbDiffRows(oldPost, nextPost).length > 0;
+      const diff = !old
+        ? ''
+        : (changed
+          ? `<div id="wbe-jbprofile-diff">${enabledChanged ? `<p class="nvui-hint">启用开关：${oldOn ? '开启' : '关闭'} → ${nextOn ? '开启' : '关闭'}</p>` : ''}${jbDiffBlockHTML('前置区（任务之前）', oldPre, nextPre)}${jbDiffBlockHTML('后置区（输出契约之前）', oldPost, nextPost)}</div>`
+          : '<p class="nvui-hint" id="wbe-jbprofile-diff">内容与启用开关都没有变化，更新不会改动任何内容。</p>');
       html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="更新同名命名配置" aria-live="polite">
         <div class="wbe-ln"><b>已存在同名配置「${esc(ui.pending?.name || ui.name)}」</b></div>
         <p class="nvui-hint">更新会用当前前置 / 后置消息与启用开关覆盖这个命名配置，不会改动当前编排，也不会创建同名副本。</p>
+        ${diff}
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
         <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbupdateprofileconfirm">更新现有</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbprofilecancel">取消</button></div>
       </div>`;
@@ -3516,6 +3545,15 @@ ${GUIDE}
     const text = String(msg?.content || '').replace(/\s+/g, ' ').trim();
     return text ? `「${text.slice(0, 26)}${text.length > 26 ? '…' : ''}」` : '（空）';
   };
+  /** 差异块：标题 + 条数变化 + 变化行列表；无变化时提示内容没有变化。 */
+  function jbDiffBlockHTML(label, cur, next) {
+    const rows = jbDiffRows(cur, next);
+    const head = `<div class="wbe-ln"><b>${label}</b><span class="nvui-hint">${cur.length} 条 → ${next.length} 条</span></div>`;
+    const body = rows.length
+      ? `<ul class="wbe-difflist">${rows.map(row => `<li>${esc(row)}</li>`).join('')}</ul>`
+      : '<p class="nvui-hint">内容没有变化。</p>';
+    return head + body;
+  }
   /** 逐条比较当前编排与目标编排，只列出真正变化的行。 */
   function jbDiffRows(cur, next) {
     const rows = [];
@@ -3566,19 +3604,11 @@ ${GUIDE}
     const curPost = Array.isArray(CFG.jbPost) ? CFG.jbPost : [];
     const nextPre = Array.isArray(target.pre) ? target.pre : [];
     const nextPost = Array.isArray(target.post) ? target.post : [];
-    const block = (label, cur, next) => {
-      const rows = jbDiffRows(cur, next);
-      const head = `<div class="wbe-ln"><b>${label}</b><span class="nvui-hint">${cur.length} 条 → ${next.length} 条</span></div>`;
-      const body = rows.length
-        ? `<ul class="wbe-difflist">${rows.map(row => `<li>${esc(row)}</li>`).join('')}</ul>`
-        : '<p class="nvui-hint">内容没有变化。</p>';
-      return head + body;
-    };
     host.html(`<div class="wbe-card wbe-card-accent">
       <div class="wbe-ln"><b>${esc(title)}</b><span class="nvui-hint">确认后仍可用「撤销」回退</span></div>
       ${enabledLine ? `<p class="nvui-hint">${esc(enabledLine)}</p>` : ''}
-      ${block('前置区（任务之前）', curPre, nextPre)}
-      ${block('后置区（输出契约之前）', curPost, nextPost)}
+      ${jbDiffBlockHTML('前置区（任务之前）', curPre, nextPre)}
+      ${jbDiffBlockHTML('后置区（输出契约之前）', curPost, nextPost)}
       <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="${goAction}">${goLabel}</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbdiffcancel">取消</button></div>
     </div>`);
   }
