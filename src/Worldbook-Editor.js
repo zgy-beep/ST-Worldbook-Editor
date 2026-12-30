@@ -30,26 +30,36 @@ import { createWorldbookApi } from './worldbook-api.js';
 import {
   BUILTIN_JB_PRESETS,
   MAX_PRESET_NAME_CODE_POINTS,
+  JB_PROFILES_MAX,
   buildConfigBundle,
   buildPresetBundle,
   cloneJbMessages,
   createCustomPreset,
+  createJbProfile,
+  deleteJbProfile,
   findBuiltinPresetByName,
   findCustomPresetByName,
+  findJbProfileByName,
+  jbProfileMatches,
   mergeImportedPresets,
   moveCustomPreset,
   normalizeFavoritePresetIds,
   resolveJailbreakLayers,
   normalizeJailbreakRoles,
   readCustomPresets,
+  readJbProfiles,
   renameCustomPreset,
+  renameJbProfile,
   sortPresetsByFavorites,
   toggleFavoritePreset,
   updateCustomPreset,
+  updateJbProfile,
   validateConfigBundle,
   validateJbDraft,
+  validateJbProfileDraft,
   validatePresetBundle,
   validatePresetName,
+  validateProfileName,
   lintJailbreakMessages,
 } from './jb-presets.js';
 
@@ -204,13 +214,17 @@ export function initializeEditor(runtime) {
       mode: 'edit',
     },
     jbPresetSel: '',
+    /** 当前下拉选中的命名配置 id（只在内存里；真正切换时才写 CFG.jbActiveProfile）。 */
+    jbProfileSel: '',
     /** 套用 / 清空前的编排快照栈，最多 5 步；只在内存里，刷新即清空。 */
     jbUndo: [],
-    /** 正在等待确认的覆盖操作：{ kind: 'apply' | 'clear', presetId }。 */
+    /** 正在等待确认的覆盖操作：{ kind: 'apply' | 'profile' | 'normalize' | 'clear', ... }。 */
     jbDiff: null,
   };
   // 破限预设的内联表单状态，只存在内存里，不写入设置
   const jbPresetUi = { mode: '', name: '', error: '', targetId: '', pending: null, importDraft: null };
+  // 破限命名配置的内联表单状态，只存在内存里，不写入设置
+  const jbProfileUi = { mode: '', name: '', error: '', targetId: '', pending: null };
   let root = null, panel = null, closeBtnEl = null, built = false;
   let capKey = null, capClick = null, beforeUnloadHandler = null;
   let qTimer = null, dragCleanup = null, loadSeq = 0, actQueue = Promise.resolve();
@@ -237,6 +251,9 @@ export function initializeEditor(runtime) {
   CFG.jbFavorites = normalizeFavoritePresetIds(CFG.jbFavorites);
   // 破限编排总开关：只有显式 false 才视为关闭，旧存档 / 脏值一律按启用处理
   CFG.jbEnabled = CFG.jbEnabled !== false;
+  CFG.jbActiveProfile = typeof CFG.jbActiveProfile === 'string' ? CFG.jbActiveProfile : '';
+  S.jbProfileSel = readJbProfiles(CFG.jbProfiles).some(profile => profile.id === CFG.jbActiveProfile)
+    ? CFG.jbActiveProfile : '';
   S.limit = 300;
 
   // ---------- 字段适配：兼容「扁平」与「strategy/position 嵌套」两种条目结构 ----------
@@ -1191,6 +1208,7 @@ ${GUIDE}
       CFG.jbEnabled = !!el.checked;
       saveCfg();
       syncJbEnabledUi();
+      syncJbProfileUi();
       logSet.info('破限编排开关已切换', { enabled: CFG.jbEnabled });
       toast.info(CFG.jbEnabled ? '已启用破限编排' : '已关闭破限编排：AI 请求不再附加前置 / 后置消息');
       return;
@@ -1347,7 +1365,7 @@ ${GUIDE}
             <button type="button" class="nvui-btn is-sm is-ghost" data-a="cfgimport">导入配置备份</button>
             <span class="nvui-hint" id="wbe-cfgmsg"></span>
           </div>
-          <p class="nvui-hint">只包含指令预设、破限自定义预设与统一文风；不含 API Key / 接口地址 / 模型等设备相关配置。导入先校验、确认后覆盖对应配置，失败不写入。</p>
+          <p class="nvui-hint">只包含指令预设、破限自定义预设、破限命名配置与统一文风；不含 API Key / 接口地址 / 模型等设备相关配置。导入先校验、确认后覆盖对应配置，失败不写入。</p>
         </div></div>
       </div>
       <div class="nvui-acc" id="wbe-acc-help">
@@ -2854,6 +2872,249 @@ ${GUIDE}
     setJbPresetHint(selectedJbPreset());
     toast.success(`已删除自定义预设：${removed?.name || ''}`);
   }
+  /* ---------------------- 破限多套命名配置（含启用开关） ---------------------- */
+  const JB_PROFILE_DATA_ERROR = '命名配置数据异常，未覆盖，请先修复。';
+  function profileArray() { return Array.isArray(CFG.jbProfiles) ? CFG.jbProfiles : null; }
+  function jbProfileOptions(selectedId) {
+    const list = readJbProfiles(CFG.jbProfiles);
+    const selected = list.some(profile => profile.id === selectedId) ? selectedId : '';
+    const options = [`<option value=""${selected ? '' : ' selected'}>（未选择命名配置）</option>`];
+    list.forEach(profile => {
+      options.push(`<option value="${esc(profile.id)}"${profile.id === selected ? ' selected' : ''}>${esc(profile.name)}${profile.enabled === false ? '（已关闭破限）' : ''}</option>`);
+    });
+    return options.join('');
+  }
+  function selectedJbProfile() {
+    const id = $('#wbe-jbprofile', root).val() || S.jbProfileSel || '';
+    return readJbProfiles(CFG.jbProfiles).find(profile => profile.id === id) || null;
+  }
+  function syncJbProfileUi() {
+    const select = $('#wbe-jbprofile', root);
+    if (!select.length) return;
+    const list = readJbProfiles(CFG.jbProfiles);
+    if (!list.some(profile => profile.id === S.jbProfileSel)) S.jbProfileSel = '';
+    select.html(jbProfileOptions(S.jbProfileSel));
+    const current = list.find(profile => profile.id === S.jbProfileSel) || null;
+    const applyBtn = $('#wbe-jbprofile-apply', root);
+    if (applyBtn.length) {
+      applyBtn.prop('disabled', !current)
+        .attr('title', current ? '用这个命名配置替换当前前置 / 后置消息与启用开关（先预览差异）' : '请先选择一个命名配置');
+    }
+    const renameBtn = $('#wbe-jbprofile-rename', root);
+    if (renameBtn.length) {
+      renameBtn.prop('disabled', !current)
+        .attr('title', current ? '重命名当前命名配置' : '请先选择一个命名配置');
+    }
+    const delBtn = $('#wbe-jbprofile-del', root);
+    if (delBtn.length) {
+      delBtn.prop('disabled', !current)
+        .attr('title', current ? '删除当前命名配置（不改动当前编排）' : '请先选择一个命名配置');
+    }
+    const hint = $('#wbe-jbprofile-hint', root);
+    if (hint.length) {
+      let text;
+      if (!current) text = `保存当前前置 / 后置消息与启用开关，作为可随时切换的命名配置（最多 ${JB_PROFILES_MAX} 个，只保存在本机）。`;
+      else if (jbProfileMatches(current, { enabled: jbEnabled(), pre: CFG.jbPre, post: CFG.jbPost })) text = `当前编排与「${current.name}」一致（含启用开关）。`;
+      else text = `当前编排与「${current.name}」不一致：可点「保存当前为配置」后选择更新同名配置。`;
+      hint.text(text);
+    }
+  }
+  function resetJbProfileUi() {
+    jbProfileUi.mode = '';
+    jbProfileUi.name = '';
+    jbProfileUi.error = '';
+    jbProfileUi.targetId = '';
+    jbProfileUi.pending = null;
+  }
+  function renderJbProfilePanel() {
+    const host = $('#wbe-jbprofile-panel', root);
+    if (!host.length) return;
+    const ui = jbProfileUi;
+    let html = '';
+    if (ui.mode === 'save') {
+      html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="保存命名配置">
+        <label class="wbe-field"><span>配置名称</span><input id="wbe-jbprofile-name" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：世界书编辑·默认"></label>
+        <p class="nvui-hint">保存当前前置 / 后置消息与启用开关，不会改动当前编排，也不会携带 API Key、模型或世界书内容；名称最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符，最多 ${JB_PROFILES_MAX} 个配置。</p>
+        ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
+        <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbsaveprofileconfirm">保存</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbprofilecancel">取消</button></div>
+      </div>`;
+    } else if (ui.mode === 'update') {
+      html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="更新同名命名配置" aria-live="polite">
+        <div class="wbe-ln"><b>已存在同名配置「${esc(ui.pending?.name || ui.name)}」</b></div>
+        <p class="nvui-hint">更新会用当前前置 / 后置消息与启用开关覆盖这个命名配置，不会改动当前编排，也不会创建同名副本。</p>
+        ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
+        <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbupdateprofileconfirm">更新现有</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbprofilecancel">取消</button></div>
+      </div>`;
+    } else if (ui.mode === 'rename') {
+      html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="重命名命名配置">
+        <label class="wbe-field"><span>新的配置名称</span><input id="wbe-jbprofile-renameinput" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：世界书编辑·默认"></label>
+        <p class="nvui-hint">只改名称，不改内容、启用开关与 id；名称不能与其它命名配置重复，最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符。</p>
+        ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
+        <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbrenameprofileconfirm">重命名</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbprofilecancel">取消</button></div>
+      </div>`;
+    } else if (ui.mode === 'delete') {
+      html = `<div class="wbe-card wbe-card-danger wbe-mt-1" role="group" aria-label="删除命名配置" aria-live="polite">
+        <div class="wbe-ln"><b>删除命名配置「${esc(ui.name)}」？</b></div>
+        <p class="nvui-hint">只删除这条命名配置，不会改动当前前置 / 后置消息、启用开关或自定义预设。</p>
+        <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-danger" data-a="jbdelprofileconfirm">确认删除</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbprofilecancel">取消</button></div>
+      </div>`;
+    }
+    host.html(html);
+    if (ui.mode === 'save') $('#wbe-jbprofile-name', root).trigger('focus');
+    else if (ui.mode === 'update') $('[data-a=jbupdateprofileconfirm]', root).trigger('focus');
+    else if (ui.mode === 'rename') $('#wbe-jbprofile-renameinput', root).trigger('focus').trigger('select');
+    else if (ui.mode === 'delete') $('[data-a=jbdelprofileconfirm]', root).trigger('focus');
+  }
+  function cancelJbProfilePanel() {
+    const mode = jbProfileUi.mode;
+    resetJbProfileUi();
+    renderJbProfilePanel();
+    if (mode === 'delete') $('[data-a=jbdelprofileopen]', root).trigger('focus');
+    else if (mode === 'rename') $('[data-a=jbrenameprofileopen]', root).trigger('focus');
+    else $('[data-a=jbsaveprofile]', root).trigger('focus');
+  }
+  function openJbProfileSave() {
+    resetJbProfileUi();
+    jbProfileUi.mode = 'save';
+    renderJbProfilePanel();
+  }
+  function saveJbProfileDraft() {
+    const raw = $('#wbe-jbprofile-name', root).val() || '';
+    jbProfileUi.name = raw;
+    const nameCheck = validateProfileName(raw);
+    if (!nameCheck.ok) {
+      jbProfileUi.error = nameCheck.error;
+      renderJbProfilePanel();
+      return;
+    }
+    const draft = validateJbProfileDraft(CFG.jbPre, CFG.jbPost);
+    if (!draft.ok) {
+      jbProfileUi.error = draft.error;
+      renderJbProfilePanel();
+      return;
+    }
+    const list = profileArray();
+    if (!list) {
+      jbProfileUi.error = JB_PROFILE_DATA_ERROR;
+      renderJbProfilePanel();
+      return;
+    }
+    const existing = findJbProfileByName(readJbProfiles(list), nameCheck.name);
+    if (existing) {
+      jbProfileUi.mode = 'update';
+      jbProfileUi.name = nameCheck.name;
+      jbProfileUi.error = '';
+      jbProfileUi.targetId = existing.id;
+      jbProfileUi.pending = { id: existing.id, name: nameCheck.name, enabled: jbEnabled(), pre: draft.pre, post: draft.post };
+      renderJbProfilePanel();
+      return;
+    }
+    if (readJbProfiles(list).length >= JB_PROFILES_MAX) {
+      jbProfileUi.error = `命名配置数量已达上限（${JB_PROFILES_MAX} 个），请先删除不用的配置。`;
+      renderJbProfilePanel();
+      return;
+    }
+    const profile = createJbProfile({ name: nameCheck.name, enabled: jbEnabled(), pre: draft.pre, post: draft.post });
+    list.push(profile);
+    S.jbProfileSel = profile.id;
+    CFG.jbActiveProfile = profile.id;
+    saveCfg();
+    resetJbProfileUi();
+    renderJbProfilePanel();
+    syncJbProfileUi();
+    toast.success(`已保存命名配置：${profile.name}`);
+    logSet.info('已保存破限命名配置', { enabled: profile.enabled });
+  }
+  function updateJbProfileFromPending() {
+    const pending = jbProfileUi.pending;
+    if (!pending) return;
+    const list = profileArray();
+    if (!list) {
+      jbProfileUi.error = JB_PROFILE_DATA_ERROR;
+      renderJbProfilePanel();
+      return;
+    }
+    const index = list.findIndex(profile => profile && typeof profile === 'object' && profile.id === pending.id);
+    if (index < 0) {
+      jbProfileUi.mode = 'save';
+      jbProfileUi.error = '要更新的命名配置已不存在，请重新保存。';
+      jbProfileUi.pending = null;
+      renderJbProfilePanel();
+      return;
+    }
+    const updated = updateJbProfile(list[index], pending);
+    list[index] = updated;
+    S.jbProfileSel = updated.id;
+    CFG.jbActiveProfile = updated.id;
+    saveCfg();
+    resetJbProfileUi();
+    renderJbProfilePanel();
+    syncJbProfileUi();
+    toast.success(`已更新命名配置：${updated.name}`);
+  }
+  function openJbProfileRename() {
+    const profile = selectedJbProfile();
+    if (!profile) return toast.warning('请先选择一个命名配置');
+    resetJbProfileUi();
+    jbProfileUi.mode = 'rename';
+    jbProfileUi.name = profile.name;
+    jbProfileUi.targetId = profile.id;
+    renderJbProfilePanel();
+  }
+  function renameJbProfileFromUi() {
+    const raw = $('#wbe-jbprofile-renameinput', root).val() || '';
+    jbProfileUi.name = raw;
+    const targetId = jbProfileUi.targetId;
+    const result = renameJbProfile(CFG.jbProfiles, targetId, raw);
+    if (!result.ok) {
+      jbProfileUi.error = result.error;
+      renderJbProfilePanel();
+      return;
+    }
+    if (result.unchanged) {
+      resetJbProfileUi();
+      renderJbProfilePanel();
+      toast.info('名称没有变化');
+      return;
+    }
+    CFG.jbProfiles = result.profiles;
+    saveCfg();
+    resetJbProfileUi();
+    renderJbProfilePanel();
+    syncJbProfileUi();
+    toast.success(`已重命名为：${result.profile.name}`);
+    logSet.info('破限命名配置已重命名');
+  }
+  function openJbProfileDelete() {
+    const profile = selectedJbProfile();
+    if (!profile) return toast.warning('请先选择一个命名配置');
+    resetJbProfileUi();
+    jbProfileUi.mode = 'delete';
+    jbProfileUi.name = profile.name;
+    jbProfileUi.targetId = profile.id;
+    renderJbProfilePanel();
+  }
+  function deleteJbProfileFromUi() {
+    const id = jbProfileUi.targetId;
+    const result = deleteJbProfile(CFG.jbProfiles, id);
+    if (!result.ok) {
+      resetJbProfileUi();
+      renderJbProfilePanel();
+      syncJbProfileUi();
+      toast.error(result.error);
+      return;
+    }
+    CFG.jbProfiles = result.profiles;
+    if (CFG.jbActiveProfile === id) CFG.jbActiveProfile = '';
+    S.jbProfileSel = readJbProfiles(CFG.jbProfiles).some(profile => profile.id === CFG.jbActiveProfile)
+      ? CFG.jbActiveProfile : '';
+    saveCfg();
+    resetJbProfileUi();
+    renderJbProfilePanel();
+    syncJbProfileUi();
+    toast.success(`已删除命名配置：${result.removed?.name || ''}`);
+    logSet.info('破限命名配置已删除');
+  }
   /**
    * 破限页：前置 / 后置两个可编排的消息列表。
    *
@@ -2877,6 +3138,7 @@ ${GUIDE}
       $(`#${jbRegion(kind).sum}`, root).text(n ? `${n} 条` : '未设置');
     }
     renderJbPreview();
+    syncJbProfileUi();
   }
   function jbEnabled() { return CFG.jbEnabled !== false; }
   /** 破限总开关：同步复选框、标题角标与只读预览。 */
@@ -2978,7 +3240,13 @@ ${GUIDE}
       .attr('title', depth ? `可回退 ${depth} 步（仅内存，刷新后清空）` : '没有可撤销的破限操作');
   }
   function pushJbUndo(label) {
-    S.jbUndo.push({ pre: cloneJbMessages(CFG.jbPre), post: cloneJbMessages(CFG.jbPost), label });
+    S.jbUndo.push({
+      pre: cloneJbMessages(CFG.jbPre),
+      post: cloneJbMessages(CFG.jbPost),
+      enabled: jbEnabled(),
+      profileId: CFG.jbActiveProfile || '',
+      label,
+    });
     if (S.jbUndo.length > JB_UNDO_MAX) S.jbUndo.shift();
     refreshJbUndoUi();
   }
@@ -3010,13 +3278,20 @@ ${GUIDE}
     if (!host.length) return;
     const d = S.jbDiff;
     if (!d) { host.html(''); return; }
-    let title = '', target = null, goLabel = '', goAction = '';
+    let title = '', target = null, goLabel = '', goAction = '', enabledLine = '';
     if (d.kind === 'apply') {
       const preset = jbPresetList().find(item => item.id === d.presetId) || null;
       if (!preset) { S.jbDiff = null; host.html(''); return; }
       title = `将套用「${preset.name}」`;
       target = { pre: preset.pre, post: preset.post };
       goLabel = '覆盖并套用'; goAction = 'jbapplygo';
+    } else if (d.kind === 'profile') {
+      const profile = readJbProfiles(CFG.jbProfiles).find(item => item.id === d.profileId) || null;
+      if (!profile) { S.jbDiff = null; host.html(''); return; }
+      title = `将切换到命名配置「${profile.name}」`;
+      target = { pre: profile.pre, post: profile.post };
+      goLabel = '切换配置'; goAction = 'jbprofilego';
+      enabledLine = `启用开关：${jbEnabled() ? '开启' : '关闭'} → ${profile.enabled ? '开启' : '关闭'}`;
     } else if (d.kind === 'normalize') {
       title = `将规范化 ${d.changed || 0} 处角色`;
       target = { pre: d.pre, post: d.post };
@@ -3040,6 +3315,7 @@ ${GUIDE}
     };
     host.html(`<div class="wbe-card wbe-card-accent">
       <div class="wbe-ln"><b>${esc(title)}</b><span class="nvui-hint">确认后仍可用「撤销」回退</span></div>
+      ${enabledLine ? `<p class="nvui-hint">${esc(enabledLine)}</p>` : ''}
       ${block('前置区（任务之前）', curPre, nextPre)}
       ${block('后置区（输出契约之前）', curPost, nextPost)}
       <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="${goAction}">${goLabel}</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbdiffcancel">取消</button></div>
@@ -3073,6 +3349,18 @@ ${GUIDE}
         </div>
         <p class="nvui-hint" id="wbe-jbhint">套用会替换两个区域的现有内容，之后仍可自由编辑。</p>
         <div id="wbe-jbpreset-panel"></div>
+        <div class="wbe-card wbe-card-info">
+          <div class="wbe-ln"><b>命名配置（含启用开关）</b><span class="nvui-hint">可保存多套完整编排并随时切换</span></div>
+          <div class="wbe-bar">
+            <label class="wbe-mini wbe-mini-grow"><span>配置</span><select id="wbe-jbprofile" class="nvui-input">${jbProfileOptions(S.jbProfileSel)}</select></label>
+            <button type="button" id="wbe-jbprofile-save" class="nvui-btn is-sm is-secondary" data-a="jbsaveprofile">${ico('fa-floppy-disk')}保存当前为配置</button>
+            <button type="button" id="wbe-jbprofile-apply" class="nvui-btn is-sm is-ghost" data-a="jbapplyprofile" disabled>切换</button>
+            <button type="button" id="wbe-jbprofile-rename" class="nvui-btn is-sm is-ghost" data-a="jbrenameprofileopen" disabled>重命名配置</button>
+            <button type="button" id="wbe-jbprofile-del" class="nvui-btn is-sm is-ghost" data-a="jbdelprofileopen" disabled>删除配置</button>
+          </div>
+          <p class="nvui-hint" id="wbe-jbprofile-hint"></p>
+          <div id="wbe-jbprofile-panel"></div>
+        </div>
         <div id="wbe-jbdiff"></div>
         ${jbRegionHTML('pre')}
         ${jbRegionHTML('post')}
@@ -3291,8 +3579,8 @@ ${GUIDE}
       try {
         const bundle = buildConfigBundle(CFG);
         downloadBlob(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }), 'st-worldbook-editor-config.json');
-        $('#wbe-cfgmsg', root).text(`已导出：${bundle.presets.length} 个指令预设 / ${bundle.jbCustomPresets.length} 个破限预设`);
-        logSet.info('导出配置备份', { presets: bundle.presets.length, presetsJb: bundle.jbCustomPresets.length });
+        $('#wbe-cfgmsg', root).text(`已导出：${bundle.presets.length} 个指令预设 / ${bundle.jbCustomPresets.length} 个破限预设 / ${bundle.jbProfiles.length} 个命名配置`);
+        logSet.info('导出配置备份', { presets: bundle.presets.length, presetsJb: bundle.jbCustomPresets.length, profiles: bundle.jbProfiles.length });
       } catch (err) { logSet.error('导出配置备份失败', { error: errMeta(err) }); toast.error('导出失败：' + (err.message || err)); }
     },
     /** G15：导入配置备份；先校验再内联确认，确认后才覆盖配置。 */
@@ -3304,11 +3592,16 @@ ${GUIDE}
           const parsed = JSON.parse(await file.text());
           const result = validateConfigBundle(parsed);
           if (!result.ok) return toast.error('导入失败：' + result.error);
-          const { style, presets, jbCustomPresets } = result.value;
-          const ok = await confirmInline(`导入 ${presets.length} 个指令预设、${jbCustomPresets.length} 个破限预设${style.trim() ? '与统一文风' : ''}？将覆盖当前对应配置。`);
+          const { style, presets, jbCustomPresets, jbProfiles } = result.value;
+          const ok = await confirmInline(`导入 ${presets.length} 个指令预设、${jbCustomPresets.length} 个破限预设、${jbProfiles.length} 个命名配置${style.trim() ? '与统一文风' : ''}？将覆盖当前对应配置。`);
           if (!ok) return;
           CFG.presets = presets;
           CFG.jbCustomPresets = jbCustomPresets;
+          CFG.jbProfiles = jbProfiles;
+          if (!readJbProfiles(CFG.jbProfiles).some(profile => profile.id === CFG.jbActiveProfile)) {
+            CFG.jbActiveProfile = '';
+            S.jbProfileSel = '';
+          }
           if (style.trim()) CFG.style = style;
           saveCfg();
           resetJbPresetUi();
@@ -3319,9 +3612,9 @@ ${GUIDE}
           refreshAIMeta();
           const jbHost = $('#wbe-jb', root)[0];
           if (jbHost) { jbHost.innerHTML = jbHTML(); adoptAccordions(jbHost); refreshJbSum(); syncJbPresetUi(); }
-          $('#wbe-cfgmsg', root).text(`已导入：${presets.length} 个指令预设 / ${jbCustomPresets.length} 个破限预设${result.skipped ? `（跳过 ${result.skipped} 条坏数据）` : ''}`);
+          $('#wbe-cfgmsg', root).text(`已导入：${presets.length} 个指令预设 / ${jbCustomPresets.length} 个破限预设 / ${jbProfiles.length} 个命名配置${result.skipped ? `（跳过 ${result.skipped} 条坏数据）` : ''}`);
           toast.success('配置备份已导入');
-          logSet.info('导入配置备份', { presets: presets.length, presetsJb: jbCustomPresets.length, skipped: result.skipped });
+          logSet.info('导入配置备份', { presets: presets.length, presetsJb: jbCustomPresets.length, profiles: jbProfiles.length, skipped: result.skipped });
         } catch (err) { logSet.error('导入配置备份失败', { error: errMeta(err) }); toast.error('导入失败：' + (err.message || err)); }
       }).trigger('click');
     },
@@ -3592,6 +3885,42 @@ ${GUIDE}
       toast.success(`已套用预设：${preset.name}`);
     },
     jbdiffcancel() { S.jbDiff = null; renderJbDiff(); },
+    jbsaveprofile: openJbProfileSave,
+    jbsaveprofileconfirm: saveJbProfileDraft,
+    jbupdateprofileconfirm: updateJbProfileFromPending,
+    jbprofilecancel: cancelJbProfilePanel,
+    jbapplyprofile() {
+      const profile = selectedJbProfile();
+      if (!profile) return toast.warning('请先选择一个命名配置');
+      S.jbDiff = { kind: 'profile', profileId: profile.id };
+      renderJbDiff();
+    },
+    jbprofilego() {
+      const d = S.jbDiff;
+      const profile = d?.kind === 'profile' ? readJbProfiles(CFG.jbProfiles).find(item => item.id === d.profileId) : null;
+      if (!profile) { S.jbDiff = null; renderJbDiff(); return; }
+      pushJbUndo(`切换到配置「${profile.name}」`);
+      CFG.jbPre = cloneJbMessages(profile.pre);
+      CFG.jbPost = cloneJbMessages(profile.post);
+      CFG.jbEnabled = profile.enabled !== false;
+      CFG.jbActiveProfile = profile.id;
+      S.jbProfileSel = profile.id;
+      S.jbDiff = null;
+      saveCfg();
+      resetJbProfileUi();
+      renderJbProfilePanel();
+      renderJb('pre');
+      renderJb('post');
+      renderJbDiff();
+      syncJbEnabledUi();
+      syncJbProfileUi();
+      toast.success(`已切换到命名配置：${profile.name}`);
+      logSet.info('已切换破限命名配置', { enabled: profile.enabled });
+    },
+    jbrenameprofileopen: openJbProfileRename,
+    jbrenameprofileconfirm: renameJbProfileFromUi,
+    jbdelprofileopen: openJbProfileDelete,
+    jbdelprofileconfirm: deleteJbProfileFromUi,
     jbsaveopen: openJbPresetSave,
     jbdelopen: openJbPresetDelete,
     jbpresetcancel: cancelJbPresetPanel,
@@ -3758,11 +4087,18 @@ ${GUIDE}
       if (!undo) return toast.info('没有可撤销的破限操作');
       CFG.jbPre = cloneJbMessages(undo.pre);
       CFG.jbPost = cloneJbMessages(undo.post);
+      if (typeof undo.enabled === 'boolean') CFG.jbEnabled = undo.enabled;
+      if (typeof undo.profileId === 'string') {
+        CFG.jbActiveProfile = undo.profileId;
+        S.jbProfileSel = undo.profileId;
+      }
       saveCfg();
       resetJbPresetUi();
       renderJbPresetPanel();
       renderJb('pre');
       renderJb('post');
+      syncJbEnabledUi();
+      syncJbProfileUi();
       toast.success(`已撤销：${undo.label}`);
     },
     jbadd(el) {
@@ -4137,6 +4473,10 @@ ${GUIDE}
       const preset = syncJbPresetUi();
       if (!preset) return;
       setJbPresetHint(preset);
+    });
+    root.on('change', '#wbe-jbprofile', function () {
+      S.jbProfileSel = this.value || '';
+      syncJbProfileUi();
     });
     root.on('input change', '.wbe-fedit :input, .wbe-fai :input, .wbe-fjb :input, .wbe-fset :input, .wbe-ftool :input', function (ev) {
       if (isRendering) return;
