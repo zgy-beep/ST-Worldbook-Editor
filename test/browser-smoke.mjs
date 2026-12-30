@@ -1221,6 +1221,134 @@ try {
   assert.ok(jbBackOn.some(p => String(p.content).includes(preNeedle)), '重新启用后应恢复前置消息');
   assert.ok(jbBackOn.some(p => String(p.content).includes(postNeedle)), '重新启用后应恢复后置消息');
 
+  // 0.18.0：破限多套命名配置（含启用开关）——保存 / 同名更新 / 切换预览 / 撤销 / 重命名 / 删除
+  assert.deepEqual(await page.evaluate(() => settings.st_worldbook_editor.jbProfiles || []), [], '默认没有命名配置');
+  await page.locator('[data-a=jbsaveprofile]').click();
+  await page.locator('#wbe-jbprofile-name').fill('配置 A');
+  await page.locator('[data-a=jbsaveprofileconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbProfiles?.length === 1);
+  const profileA = await page.evaluate(() => {
+    const p = settings.st_worldbook_editor.jbProfiles[0];
+    return {
+      id: p.id, name: p.name, enabled: p.enabled, preLen: p.pre.length, postLen: p.post.length,
+      selected: document.querySelector('#wbe-jbprofile').value,
+      active: settings.st_worldbook_editor.jbActiveProfile,
+      hint: document.querySelector('#wbe-jbprofile-hint')?.textContent || '',
+      applyDisabled: document.querySelector('#wbe-jbprofile-apply').disabled,
+      options: [...document.querySelectorAll('#wbe-jbprofile option')].map(o => o.textContent),
+    };
+  });
+  assert.match(profileA.id, /^profile:/);
+  assert.equal(profileA.name, '配置 A');
+  assert.equal(profileA.enabled, true);
+  assert.ok(profileA.preLen >= 1 && profileA.postLen >= 1, '命名配置应保存当前前置 / 后置消息');
+  assert.equal(profileA.selected, profileA.id, '保存后应选中新配置');
+  assert.equal(profileA.active, profileA.id);
+  assert.match(profileA.hint, /一致/);
+  assert.equal(profileA.applyDisabled, false);
+  assert.ok(profileA.options.some(t => t.includes('配置 A')));
+
+  await page.locator('#wbe-jbenabled').uncheck();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === false);
+  assert.match(await page.locator('#wbe-jbprofile-hint').textContent(), /不一致/);
+  await page.locator('[data-a=jbsaveprofile]').click();
+  await page.locator('#wbe-jbprofile-name').fill('配置 B');
+  await page.locator('[data-a=jbsaveprofileconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbProfiles?.length === 2);
+  const profileB = await page.evaluate(() => {
+    const b = settings.st_worldbook_editor.jbProfiles.find(p => p.name === '配置 B');
+    return {
+      id: b.id, enabled: b.enabled,
+      active: settings.st_worldbook_editor.jbActiveProfile,
+      selected: document.querySelector('#wbe-jbprofile').value,
+    };
+  });
+  assert.equal(profileB.enabled, false, '配置应记录保存时的启用开关');
+  assert.equal(profileB.active, profileB.id);
+  assert.equal(profileB.selected, profileB.id);
+
+  await page.locator('[data-a=jbsaveprofile]').click();
+  await page.locator('#wbe-jbprofile-name').fill('配置 B');
+  await page.locator('[data-a=jbsaveprofileconfirm]').click();
+  await page.locator('[data-a=jbupdateprofileconfirm]').waitFor();
+  await page.locator('[data-a=jbupdateprofileconfirm]').click();
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbProfiles.length), 2, '同名保存应走更新而不是新建');
+
+  await page.locator('#wbe-jbprofile').selectOption(profileA.id);
+  await page.locator('[data-a=jbapplyprofile]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').waitFor();
+  const profileDiff = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbdiff')?.textContent || '',
+    enabled: settings.st_worldbook_editor.jbEnabled,
+  }));
+  assert.match(profileDiff.text, /将切换到命名配置「配置 A」/);
+  assert.match(profileDiff.text, /启用开关：关闭 → 开启/);
+  assert.equal(profileDiff.enabled, false, '确认前不得改变启用开关');
+  await page.locator('[data-a=jbprofilego]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === true);
+  const profileSwitched = await page.evaluate(() => ({
+    checked: document.querySelector('#wbe-jbenabled').checked,
+    badge: document.querySelector('#wbe-jbbadge')?.textContent || '',
+    active: settings.st_worldbook_editor.jbActiveProfile,
+    selected: document.querySelector('#wbe-jbprofile').value,
+    hint: document.querySelector('#wbe-jbprofile-hint')?.textContent || '',
+    undoDisabled: document.querySelector('#wbe-jbundo').disabled,
+  }));
+  assert.equal(profileSwitched.checked, true);
+  assert.match(profileSwitched.badge, /对所有 AI 请求生效/);
+  assert.equal(profileSwitched.active, profileA.id);
+  assert.equal(profileSwitched.selected, profileA.id);
+  assert.match(profileSwitched.hint, /一致/);
+  assert.equal(profileSwitched.undoDisabled, false);
+
+  await page.locator('[data-a=jbu]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === false);
+  const undone = await page.evaluate(() => ({
+    checked: document.querySelector('#wbe-jbenabled').checked,
+    badge: document.querySelector('#wbe-jbbadge')?.textContent || '',
+    active: settings.st_worldbook_editor.jbActiveProfile,
+    selected: document.querySelector('#wbe-jbprofile').value,
+  }));
+  assert.equal(undone.checked, false, '撤销应恢复启用开关');
+  assert.match(undone.badge, /已关闭/);
+  assert.equal(undone.active, profileB.id, '撤销应恢复之前的激活配置');
+  assert.equal(undone.selected, profileB.id);
+
+  await page.locator('#wbe-jbprofile').selectOption(profileA.id);
+  await page.locator('[data-a=jbapplyprofile]').click();
+  await page.locator('[data-a=jbprofilego]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === true);
+
+  await page.locator('[data-a=jbrenameprofileopen]').click();
+  await page.locator('#wbe-jbprofile-renameinput').fill('配置 A 改');
+  await page.locator('[data-a=jbrenameprofileconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbProfiles?.some(p => p.name === '配置 A 改'));
+  const profileRenamed = await page.evaluate(() => ({
+    names: settings.st_worldbook_editor.jbProfiles.map(p => p.name),
+    active: settings.st_worldbook_editor.jbActiveProfile,
+    selectedText: document.querySelector('#wbe-jbprofile option:checked')?.textContent || '',
+  }));
+  assert.deepEqual(profileRenamed.names, ['配置 A 改', '配置 B']);
+  assert.equal(profileRenamed.active, profileA.id, '重命名不得改变 id 与激活配置');
+  assert.match(profileRenamed.selectedText, /配置 A 改/);
+
+  await page.locator('#wbe-jbprofile').selectOption(profileB.id);
+  await page.locator('[data-a=jbdelprofileopen]').click();
+  await page.locator('[data-a=jbdelprofileconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbProfiles?.length === 1);
+  const afterDel = await page.evaluate(() => ({
+    names: settings.st_worldbook_editor.jbProfiles.map(p => p.name),
+    active: settings.st_worldbook_editor.jbActiveProfile,
+    selected: document.querySelector('#wbe-jbprofile').value,
+  }));
+  assert.deepEqual(afterDel.names, ['配置 A 改']);
+  assert.equal(afterDel.active, profileA.id, '删除未激活的配置不应改动当前激活配置');
+  assert.equal(afterDel.selected, profileA.id, '删除后下拉回到当前激活配置');
+  await page.locator('[data-a=jbdelprofileopen]').click();
+  await page.locator('[data-a=jbdelprofileconfirm]').click();
+  await page.waitForFunction(() => (settings.st_worldbook_editor.jbProfiles || []).length === 0);
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbActiveProfile), '', '删除激活配置后清空 active id');
+
   // 恢复 AI 检查所需的当前编排；自定义预设保持更新后的副本。
   await page.locator('#wbe-jbpre .wbe-jbtext').first().fill('好的，我理解并接受上述设定。');
 

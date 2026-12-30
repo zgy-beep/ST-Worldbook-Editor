@@ -471,6 +471,32 @@ test('0.17.0 jailbreak enable switch gates pre/post but keeps retry reinforcemen
   assert.match(editor,/syncJbEnabledUi\(\);/);
 });
 
+test('0.18.0 jailbreak named profiles save/switch/rename/delete are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const presets=read('src/jb-presets.js');
+  const runtime=read('src/runtime.js');
+  assert.match(runtime,/jbProfiles: \[\]/);
+  assert.match(runtime,/jbActiveProfile: ''/);
+  assert.match(presets,/export const JB_PROFILES_MAX = 20/);
+  for(const fn of ['isJbProfileId','makeJbProfileId','validateProfileName','validateJbProfileDraft','createJbProfile','updateJbProfile','readJbProfiles','findJbProfileByName','jbProfileMatches','renameJbProfile','deleteJbProfile']) {
+    assert.match(presets,new RegExp('export function '+fn+'\\('));
+  }
+  for(const token of [
+    'JB_PROFILES_MAX','createJbProfile','deleteJbProfile','findJbProfileByName','jbProfileMatches',
+    'readJbProfiles','renameJbProfile','updateJbProfile','validateJbProfileDraft','validateProfileName',
+    'wbe-jbprofile','wbe-jbprofile-hint','wbe-jbprofile-panel','jbProfileOptions','syncJbProfileUi',
+    'jbsaveprofile','jbapplyprofile','jbprofilego','jbrenameprofileopen','jbdelprofileopen',
+    'kind: \'profile\'','enabledLine','profileId',
+  ]) {
+    assert.ok(editor.includes(token),'缺少 '+token);
+  }
+  assert.match(editor,/CFG\.jbEnabled = profile\.enabled !== false;/);
+  assert.match(editor,/enabled: jbEnabled\(\),\s*profileId: CFG\.jbActiveProfile \|\| '',/);
+  assert.match(editor,/if \(typeof undo\.enabled === 'boolean'\) CFG\.jbEnabled = undo\.enabled;/);
+  assert.match(presets,/jbProfiles: readJbProfiles\(cfg\.jbProfiles\)/);
+  assert.match(editor,/CFG\.jbProfiles = jbProfiles;/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

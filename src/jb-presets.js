@@ -463,6 +463,130 @@ export function resolveJailbreakLayers({ enabled = true, pre, post, extraPost = 
   return { pre, post: mergedPost };
 }
 
+/* ---------------------- 破限多套命名配置（含启用开关） ---------------------- */
+
+export const JB_PROFILES_MAX = 20;
+const JB_PROFILE_ID_PREFIX = 'profile:';
+
+export function isJbProfileId(id) {
+  return typeof id === 'string' && id.startsWith(JB_PROFILE_ID_PREFIX) && id.length > JB_PROFILE_ID_PREFIX.length;
+}
+
+/** 稳定 id：只在首次创建时生成，更新 / 重命名配置时保留原 id。 */
+export function makeJbProfileId() {
+  return `${JB_PROFILE_ID_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function validateProfileName(rawName) {
+  if (typeof rawName !== 'string') {
+    return { ok: false, error: '配置名称必须是文本。' };
+  }
+  const name = rawName.trim();
+  if (!name) return { ok: false, error: '配置名称不能为空。' };
+  const length = countCodePoints(name);
+  if (length > MAX_PRESET_NAME_CODE_POINTS) {
+    return {
+      ok: false,
+      error: `配置名称最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符（按码点计），当前 ${length} 个。`,
+    };
+  }
+  return { ok: true, name };
+}
+
+/**
+ * 校验命名配置的两个消息区。与自定义预设不同，命名配置允许两区都为空
+ * （例如「关闭破限」这类只切换启用开关的配置），因此不要求至少一条非空消息。
+ */
+export function validateJbProfileDraft(pre, post) {
+  const preResult = validateJbRegion(pre, 'pre');
+  if (!preResult.ok) return preResult;
+  const postResult = validateJbRegion(post, 'post');
+  if (!postResult.ok) return postResult;
+  return { ok: true, pre: preResult.messages, post: postResult.messages };
+}
+
+export function createJbProfile({ name, enabled = true, pre = [], post = [], id } = {}) {
+  return {
+    id: isJbProfileId(id) ? id : makeJbProfileId(),
+    name,
+    enabled: enabled !== false,
+    pre: cloneJbMessages(pre),
+    post: cloneJbMessages(post),
+  };
+}
+
+/** 更新命名配置：保留持久化 id 与未知字段，替换名称、启用开关与两个消息数组。 */
+export function updateJbProfile(profile, { name, enabled, pre, post }) {
+  if (!profile || typeof profile !== 'object') throw new TypeError('updateJbProfile: profile 必须是对象');
+  return { ...profile, name, enabled: enabled !== false, pre: cloneJbMessages(pre), post: cloneJbMessages(post) };
+}
+
+/** 读取可用命名配置：过滤损坏 / 重复 id / 非法名称条目，不回写设置。 */
+export function readJbProfiles(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    if (!isJbProfileId(item.id) || seen.has(item.id)) continue;
+    const nameCheck = validateProfileName(item.name);
+    if (!nameCheck.ok) continue;
+    const draft = validateJbProfileDraft(item.pre, item.post);
+    if (!draft.ok) continue;
+    seen.add(item.id);
+    out.push({
+      id: item.id,
+      name: nameCheck.name,
+      enabled: item.enabled !== false,
+      pre: draft.pre,
+      post: draft.post,
+    });
+  }
+  return out;
+}
+
+export function findJbProfileByName(profiles, name) {
+  if (!Array.isArray(profiles)) return null;
+  return profiles.find(profile => profile && typeof profile.name === 'string' && profile.name.trim() === name) || null;
+}
+
+/** 当前编排（含启用开关）是否与某个命名配置完全一致。 */
+export function jbProfileMatches(profile, { enabled = true, pre, post } = {}) {
+  if (!profile || typeof profile !== 'object') return false;
+  if ((profile.enabled !== false) !== (enabled !== false)) return false;
+  return JSON.stringify(cloneJbMessages(profile.pre)) === JSON.stringify(cloneJbMessages(pre))
+    && JSON.stringify(cloneJbMessages(profile.post)) === JSON.stringify(cloneJbMessages(post));
+}
+
+/** 重命名命名配置：只改 name，保留 id / 开关 / 内容 / 未知字段，不修改入参。 */
+export function renameJbProfile(profiles, id, rawName) {
+  if (!Array.isArray(profiles)) return { ok: false, error: '命名配置数据异常，未修改，请先修复。' };
+  if (!isJbProfileId(id)) return { ok: false, error: '要重命名的命名配置不存在。' };
+  const nameCheck = validateProfileName(rawName);
+  if (!nameCheck.ok) return { ok: false, error: nameCheck.error };
+  const index = profiles.findIndex(profile => profile && typeof profile === 'object' && profile.id === id);
+  if (index < 0) return { ok: false, error: '要重命名的命名配置已不存在。' };
+  const duplicate = readJbProfiles(profiles).find(profile => profile.id !== id && profile.name === nameCheck.name);
+  if (duplicate) return { ok: false, error: `已存在同名配置「${duplicate.name}」，请换一个名称。` };
+  const next = cloneDeep(profiles);
+  if (next[index].name === nameCheck.name) {
+    return { ok: true, unchanged: true, profiles: next, profile: cloneDeep(next[index]) };
+  }
+  next[index] = { ...next[index], name: nameCheck.name };
+  return { ok: true, unchanged: false, profiles: next, profile: cloneDeep(next[index]) };
+}
+
+/** 删除命名配置：只移除目标条目，其它损坏条目原样保留，不修改入参。 */
+export function deleteJbProfile(profiles, id) {
+  if (!Array.isArray(profiles)) return { ok: false, error: '命名配置数据异常，未修改，请先修复。' };
+  if (!isJbProfileId(id)) return { ok: false, error: '要删除的命名配置不存在。' };
+  const index = profiles.findIndex(profile => profile && typeof profile === 'object' && profile.id === id);
+  if (index < 0) return { ok: false, error: '要删除的命名配置已不存在。' };
+  const next = cloneDeep(profiles);
+  const [removed] = next.splice(index, 1);
+  return { ok: true, profiles: next, removed: cloneDeep(removed) };
+}
+
 /* ---------------------- 破限预设收藏与自定义预设排序 ---------------------- */
 
 export const JB_FAVORITES_MAX = 50;
@@ -663,6 +787,10 @@ export function buildConfigBundle(cfg = {}) {
       id: preset.id, name: preset.name,
       pre: cloneJbMessages(preset.pre), post: cloneJbMessages(preset.post),
     })),
+    jbProfiles: readJbProfiles(cfg.jbProfiles).map(profile => ({
+      id: profile.id, name: profile.name, enabled: profile.enabled,
+      pre: cloneJbMessages(profile.pre), post: cloneJbMessages(profile.post),
+    })),
   };
 }
 
@@ -693,13 +821,27 @@ export function validateConfigBundle(raw) {
     jbCustomPresets.push(createCustomPreset({ id: item.id, name: name.name, pre: draft.pre, post: draft.post }));
     if (jbCustomPresets.length >= 50) break;
   }
+  const jbProfiles = [];
+  let profilesSkipped = 0;
+  const rawProfiles = Array.isArray(raw.jbProfiles) ? raw.jbProfiles : [];
+  for (const item of rawProfiles) {
+    if (!item || typeof item !== 'object') { profilesSkipped += 1; continue; }
+    const name = validateProfileName(item.name);
+    if (!name.ok) { profilesSkipped += 1; continue; }
+    const draft = validateJbProfileDraft(item.pre, item.post);
+    if (!draft.ok) { profilesSkipped += 1; continue; }
+    if (jbProfiles.length >= JB_PROFILES_MAX) { profilesSkipped += 1; continue; }
+    jbProfiles.push(createJbProfile({
+      id: item.id, name: name.name, enabled: item.enabled !== false, pre: draft.pre, post: draft.post,
+    }));
+  }
   const style = typeof raw.style === 'string' ? raw.style : '';
-  if (!presets.length && !jbCustomPresets.length && !style.trim()) {
-    return { ok: false, error: '配置文件里没有可导入的指令预设、破限预设或文风。' };
+  if (!presets.length && !jbCustomPresets.length && !jbProfiles.length && !style.trim()) {
+    return { ok: false, error: '配置文件里没有可导入的指令预设、破限预设、命名配置或文风。' };
   }
   return {
     ok: true,
-    value: { style, presets, jbCustomPresets },
-    skipped: skipped + Math.max(0, rawJb.length - jbCustomPresets.length - skipped),
+    value: { style, presets, jbCustomPresets, jbProfiles },
+    skipped: skipped + Math.max(0, rawJb.length - jbCustomPresets.length - skipped) + profilesSkipped,
   };
 }

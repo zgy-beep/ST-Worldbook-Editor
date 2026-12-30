@@ -257,6 +257,18 @@ npm run test:browser
   UI：破限页顶部 `#wbe-jbenabled` 复选框（`jbSync` 处理并 `saveCfg`），标题角标 `#wbe-jbbadge`、`syncJbEnabledUi()` 同步复选框 / 角标 / 预览；
   `renderJbPreview()` 在关闭时首行提示「破限编排已关闭…」，`jbtry` 输出末尾追加「（破限已关闭，未附加前置 / 后置消息）」。
   测试：`test/jb-presets.test.mjs` 新增 1 项（共 25）、`ui-contract` 0.17.0 守卫、冒烟覆盖关闭后拒答重试仍带加固且不含前置 / 后置、重新启用恢复前置 / 后置；测试总数 176。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载）：默认勾选且角标「对所有 AI 请求生效」；取消勾选写入 `jbEnabled: false`、
+  角标「已关闭：不附加破限消息」、预览首行提示关闭，已保存前置 4 条 / 后置 1 条不变；重新勾选恢复启用，验收前后设置一致，未调用真实模型、无扩展报错。
+- **破限多套命名配置（0.18.0，2026-12-30）**：`DEFAULT_SETTINGS` 新增 `jbProfiles: []`、`jbActiveProfile: ''`；`src/jb-presets.js` 新增
+  `JB_PROFILES_MAX = 20`、`isJbProfileId` / `makeJbProfileId` / `validateProfileName` / `validateJbProfileDraft`（允许两区为空）/
+  `createJbProfile` / `updateJbProfile`（保留 id 与未知字段）/ `readJbProfiles`（过滤损坏 / 重复 id，不回写）/ `findJbProfileByName` /
+  `jbProfileMatches`（启用开关 + 两区内容都要一致）/ `renameJbProfile` / `deleteJbProfile`；`buildConfigBundle` / `validateConfigBundle` 增导出导入 `jbProfiles`。
+  编辑器：`S.jbProfileSel`（内存选择）与 `jbProfileUi`；`jbProfileOptions` / `syncJbProfileUi`（提示一致 / 不一致，同步按钮禁用态）/
+  `renderJbProfilePanel`（保存 / 同名更新 / 重命名 / 删除内联面板，id 分别 `wbe-jbprofile-name`、`wbe-jbprofile-renameinput`）；
+  `renderJbDiff` 新增 `kind: 'profile'` 与 `enabledLine`；`jbprofilego` 写 `jbPre` / `jbPost` / `jbEnabled` / `jbActiveProfile`；
+  `pushJbUndo` 快照新增 `enabled` 与 `profileId`，`jbu` 一并恢复并刷新 UI；`refreshJbSum` 联动 `syncJbProfileUi`；配置备份导入导出同步 `jbProfiles`。
+  测试：`test/jb-presets.test.mjs` 新增 2 项（共 27）并扩展配置备份断言、`ui-contract` 0.18.0 守卫、冒烟覆盖保存 A / 关闭后保存 B / 同名更新 / 切换差异预览 /
+  撤销恢复开关与激活配置 / 重命名 / 删除与清理；测试总数 179。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

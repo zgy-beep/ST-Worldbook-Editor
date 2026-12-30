@@ -39,6 +39,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   jbFavorites: [],
   // 破限编排总开关：关闭后 AI 请求不附加前置 / 后置消息（预设与内容保留，重试加固仍生效）
   jbEnabled: true,
+  // 破限命名配置：完整保存前置 / 后置消息与启用开关，元素 { id, name, enabled, pre, post }
+  jbProfiles: [],
+  // 上次切换到的命名配置 id（仅用于记住下拉选择，不改变当前编排）
+  jbActiveProfile: '',
   // 上次使用的 AI 范围（cur / sel / all / new）：续用同一批条目时不用每次重选
   aiScope: 'cur',
   // 上次 AI 审查报告（worldbook-audit/v1）本地留存：刷新后可恢复，来源书或条目指纹不匹配时判定失效

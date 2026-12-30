@@ -6,6 +6,7 @@ import {
   BUILTIN_JB_PRESETS,
   CONFIG_SCHEMA_VERSION,
   JB_FAVORITES_MAX,
+  JB_PROFILES_MAX,
   MAX_IMPORT_PRESETS,
   MAX_JB_MESSAGES,
   MAX_PRESET_NAME_CODE_POINTS,
@@ -14,23 +15,32 @@ import {
   buildConfigBundle,
   buildPresetBundle,
   createCustomPreset,
+  createJbProfile,
+  deleteJbProfile,
   findBuiltinPresetByName,
   findCustomPresetByName,
+  findJbProfileByName,
+  jbProfileMatches,
   lintJailbreakMessages,
   mergeImportedPresets,
   moveCustomPreset,
   normalizeFavoritePresetIds,
   normalizeJailbreakRoles,
   readCustomPresets,
+  readJbProfiles,
   renameCustomPreset,
+  renameJbProfile,
   resolveJailbreakLayers,
   sortPresetsByFavorites,
   toggleFavoritePreset,
   updateCustomPreset,
+  updateJbProfile,
   validateConfigBundle,
   validateJbDraft,
+  validateJbProfileDraft,
   validatePresetBundle,
   validatePresetName,
+  validateProfileName,
 } from '../src/jb-presets.js';
 
 const msg = (role, content) => ({ role, content });
@@ -202,12 +212,15 @@ test('buildConfigBundle 只导出可迁移用户资产，绝不携带 API Key / 
     key: 'sk-should-not-leak', apiurl: 'https://secret.example/v1', model: 'secret-model', temp: 0.3, maxTokens: 1,
     style: '第三人称', presets: [{ l: '润色', t: '润色文本' }, { l: '', t: '无效' }],
     jbCustomPresets: [preset],
+    jbProfiles: [createJbProfile({ name: '配置一', enabled: false, pre: region(1), post: [] })],
   });
   assert.equal(bundle.kind, 'wbe-config');
   assert.equal(bundle.schemaVersion, CONFIG_SCHEMA_VERSION);
   assert.equal(bundle.style, '第三人称');
   assert.deepEqual(bundle.presets, [{ l: '润色', t: '润色文本' }]);
   assert.equal(bundle.jbCustomPresets.length, 1);
+  assert.equal(bundle.jbProfiles.length, 1);
+  assert.equal(bundle.jbProfiles[0].enabled, false);
   const text = JSON.stringify(bundle);
   for (const secret of ['sk-should-not-leak', 'secret.example', 'secret-model']) {
     assert.ok(!text.includes(secret), `导出内容不得包含 ${secret}`);
@@ -219,21 +232,26 @@ test('validateConfigBundle 接受本扩展导出，跳过坏条目并报告数�
     style: '简洁',
     presets: [{ l: '润色', t: '润色文本' }],
     jbCustomPresets: [createCustomPreset({ name: '好预设', pre: region(1), post: region(1, 'user') })],
+    jbProfiles: [createJbProfile({ name: '好配置', enabled: false, pre: [], post: [] })],
   });
   const result = validateConfigBundle(bundle);
   assert.equal(result.ok, true);
   assert.equal(result.value.style, '简洁');
   assert.equal(result.value.presets.length, 1);
   assert.equal(result.value.jbCustomPresets.length, 1);
+  assert.equal(result.value.jbProfiles.length, 1);
+  assert.equal(result.value.jbProfiles[0].enabled, false);
 
   const withBad = {
     ...bundle,
     jbCustomPresets: [bundle.jbCustomPresets[0], { name: '坏预设', pre: '不是数组', post: [] }, { name: '空预设', pre: [], post: [] }],
+    jbProfiles: [bundle.jbProfiles[0], { name: '', pre: [], post: [] }, { name: '坏配置', pre: 'bad', post: [] }],
   };
   const filtered = validateConfigBundle(withBad);
   assert.equal(filtered.ok, true);
   assert.equal(filtered.value.jbCustomPresets.length, 1);
-  assert.equal(filtered.skipped, 2);
+  assert.equal(filtered.value.jbProfiles.length, 1);
+  assert.equal(filtered.skipped, 4);
 });
 
 test('validateConfigBundle 拒绝错误格式 / 版本 / 空内容', () => {
@@ -539,4 +557,75 @@ test('resolveJailbreakLayers 关闭时丢弃前置/后置但保留重试加固',
   assert.deepEqual(corruptWithExtra.post, extra, '启用时损坏的后置不阻止加固消息');
   assert.deepEqual(resolveJailbreakLayers().pre, undefined, '缺省参数不报错');
   assert.deepEqual(resolveJailbreakLayers().post, undefined);
+});
+
+test('命名配置：读取过滤损坏、创建与更新保留未知字段、允许空消息', () => {
+  const pre = region(1), post = region(1, 'user');
+  const created = createJbProfile({ name: '默认', enabled: false, pre, post });
+  assert.match(created.id, /^profile:/);
+  assert.equal(created.enabled, false);
+  assert.deepEqual(created.pre, pre);
+  assert.equal(created.pre === pre, false, '深拷贝，不得共享入参');
+  assert.equal(createJbProfile({ name: 'X', pre, post, id: 'custom:bad' }).id.startsWith('profile:'), true, '非法 id 重新生成');
+  const withKeep = { ...created, keep: 7 };
+  const updated = updateJbProfile(withKeep, { name: '默认2', enabled: true, pre: region(1), post: [] });
+  assert.equal(updated.id, created.id);
+  assert.equal(updated.keep, 7);
+  assert.equal(updated.enabled, true);
+  assert.deepEqual(updated.post, []);
+  assert.deepEqual(validateJbProfileDraft([], []), { ok: true, pre: [], post: [] }, '空消息配置合法');
+  assert.equal(validateJbProfileDraft([], 'bad').ok, false);
+  assert.equal(validateProfileName('  ').ok, false);
+  assert.equal(validateProfileName('a'.repeat(41)).ok, false);
+  assert.deepEqual(validateProfileName('  配置 A  '), { ok: true, name: '配置 A' });
+  assert.equal(JB_PROFILES_MAX, 20);
+  const raw = [
+    created,
+    { ...created, name: '重复 id' },
+    { id: 'custom:not-profile', name: '前缀错', pre: [], post: [] },
+    { id: 'profile:badname', name: '', pre: [], post: [] },
+    { id: 'profile:badpre', name: '坏前置', pre: 'bad', post: [] },
+    { id: 'profile:ok', name: ' 空配置 ', pre: [], post: [], enabled: false },
+  ];
+  const list = readJbProfiles(raw);
+  assert.deepEqual(list.map(profile => profile.name), ['默认', '空配置']);
+  assert.equal(list[1].enabled, false);
+  assert.equal(findJbProfileByName(list, '空配置')?.id, 'profile:ok');
+  assert.equal(findJbProfileByName(list, '不存在'), null);
+  assert.deepEqual(readJbProfiles('corrupt'), []);
+});
+
+test('命名配置重命名 / 删除与当前编排匹配', () => {
+  const pre = region(1), post = region(1, 'user');
+  const a = createJbProfile({ name: 'A', enabled: true, pre, post });
+  const b = createJbProfile({ name: 'B', enabled: false, pre: [], post: [] });
+  const corrupt = { id: 'profile:broken', name: '坏', pre: 'bad', post: [] };
+  const raw = [a, corrupt, b];
+  const before = JSON.stringify(raw);
+  const renamed = renameJbProfile([{ ...a, keep: 1 }, b], a.id, ' A2 ');
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.unchanged, false);
+  assert.equal(renamed.profile.name, 'A2');
+  assert.equal(renamed.profile.enabled, true);
+  assert.equal(renamed.profiles[0].keep, 1);
+  assert.equal(renameJbProfile([a, b], a.id, 'B').ok, false, '不得重名');
+  assert.equal(renameJbProfile([a, b], a.id, '  ').ok, false);
+  assert.equal(renameJbProfile([a, b], 'profile:missing', 'X').ok, false);
+  assert.equal(renameJbProfile([a, b], 'custom:x', 'X').ok, false);
+  assert.equal(renameJbProfile('corrupt', a.id, 'X').ok, false);
+  const same = renameJbProfile([a], a.id, 'A');
+  assert.equal(same.ok, true);
+  assert.equal(same.unchanged, true);
+  const del = deleteJbProfile(raw, b.id);
+  assert.equal(del.ok, true);
+  assert.deepEqual(del.profiles.map(profile => profile.id), [a.id, 'profile:broken'], '损坏条目保留');
+  assert.equal(del.removed.name, 'B');
+  assert.equal(JSON.stringify(raw), before, '不得修改入参');
+  assert.equal(deleteJbProfile(raw, 'profile:missing').ok, false);
+  assert.equal(deleteJbProfile('corrupt', a.id).ok, false);
+  assert.equal(jbProfileMatches(a, { enabled: true, pre, post }), true);
+  assert.equal(jbProfileMatches(a, { enabled: false, pre, post }), false, '启用开关不同不算一致');
+  assert.equal(jbProfileMatches(a, { enabled: true, pre: region(2), post }), false);
+  assert.equal(jbProfileMatches(b, { enabled: false, pre: [], post: [] }), true);
+  assert.equal(jbProfileMatches(null, { enabled: true, pre, post }), false);
 });
