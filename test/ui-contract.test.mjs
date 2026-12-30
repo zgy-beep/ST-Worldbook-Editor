@@ -405,6 +405,33 @@ test('0.14.0 custom preset rename, JSON import/export and role normalization are
   assert.match(editor,/pushJbUndo\('规范化角色'\)/);
 });
 
+test('0.15.0 audit report persistence is bound to source book and fingerprints',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const report=read('src/audit-report.js');
+  const runtime=read('src/runtime.js');
+  // 设置里新增本地留存字段（默认 null），报告恢复逻辑走纯函数
+  assert.match(runtime,/auditSaved: null/);
+  assert.match(report,/export const AUDIT_SAVED_VERSION = 1/);
+  assert.match(report,/export const AUDIT_SAVED_MAX_BYTES = 512 \* 1024/);
+  assert.match(report,/export function buildSavedAudit\(/);
+  assert.match(report,/export function restoreSavedAudit\(/);
+  // 恢复时保留保存时的指纹，避免条目变更后重新计算指纹导致误判为未失效
+  assert.match(report,/report\.meta\.fingerprint = safeFingerprint;/);
+  // 来源书不一致时不得拿另一本书的条目做 uid / 引用校验
+  assert.match(report,/entries: sameBook \? entries : \[\]/);
+  for(const token of [
+    'buildSavedAudit','restoreSavedAudit','persistAudit','restoreSavedAuditIfAny',
+    'clearSavedAudit','已恢复上次审查报告','已本地保存（刷新可恢复）',
+  ]) {
+    assert.ok(editor.includes(token),`缺少 ${token}`);
+  }
+  assert.match(editor,/persistAudit\(report, a\.meta\)/);
+  assert.match(editor,/function clearAudit\(\) \{[\s\S]*?clearSavedAudit\(\);[\s\S]*?renderAudit\(\);/);
+  assert.match(editor,/a\.fix = null; a\.fixDraft = null; a\.lastFix = null;\r?\n\s+clearSavedAudit\(\);/);
+  // 切换世界书后旧报告的跳转按钮不得指向新书同 uid 条目
+  assert.match(editor,/const sameBook = String\(S\.audit\.report\?\.meta\?\.book \?\? ''\) === String\(S\.book\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

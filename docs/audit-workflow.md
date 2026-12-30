@@ -78,6 +78,16 @@
 | 切书 | `auditStaleness` 判定失效 |
 | 涉及条目被改 / 删 | 指纹（FNV-1a，标题 + 正文）比对后判定失效 |
 | 无关条目变更 | 不失效（指纹只登记冲突来源的 uid） |
+| 刷新 / 重新启用后恢复 | 从 `auditSaved` 恢复并按当前书重新校验 uid / 引用，保留保存时的指纹；来源书不符或条目变更仍判失效 |
+
+### 报告本地留存（0.15.0）
+
+- 存储位置：`extensionSettings.st_worldbook_editor.auditSaved`，`schemaVersion: 1`，形状 `{ schemaVersion, savedAt, report, meta }`；
+  只存 `worldbook-audit/v1` 报告与 `chars / truncated / failed / skipped` 展示元信息，**不存**审查提示词、API Key、模型或接口地址。
+- 大小上限 512 KB：超过时不写入设置、清空旧留存并提示先复制 / 截图。
+- 恢复由 `restoreSavedAudit` 完成：按当前世界书重新校验来源 uid / 引用（切书时传空条目，不把另一本书的同 uid 当本书条目），
+  但**保留保存时的条目指纹**，确保刷新后涉及条目被改 / 删仍能被 `auditStaleness` 判定失效。
+- 生命周期：新审查开始、取消审查、清除报告都会清掉旧留存；损坏 / 版本不匹配的留存恢复失败时记录日志并清除。
 
 ## 4. 分批与截断
 
@@ -145,7 +155,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/audit-prompts.js` | 契约常量、`AUDIT_SYSTEM`、`buildAuditUser` / `buildFixUser`、分批、方向可用性（零 import） |
-| `src/audit-report.js` | 归一 / 校验 / Markdown 降级 / 合并 / 指纹 / 失效判定（只依赖同层契约常量） |
+| `src/audit-report.js` | 归一 / 校验 / Markdown 降级 / 合并 / 指纹 / 失效判定 / 留存快照与恢复（只依赖同层契约常量） |
 | `src/runtime.js` | `getCharacterContext()`：角色卡只读快照，超长裁剪并返回 `truncated` |
 | `src/Worldbook-Editor.js` | `S.audit` 状态、AI 页「查冲突」模式入口（`#wbe-ai-audit`）、报告渲染、修复流程、`ask()` 归一 |
 
@@ -159,6 +169,7 @@
 ## 8. 已知取舍
 
 - 审查**不做**自动裁定：AI 只能给「可选处理方向」，不能替作者决定哪一方正确。
-- 报告不落盘：刷新页面后丢失（与日志同一取舍），需要留存请先截图或复制。
+- 报告保存在本机扩展设置（`auditSaved`，上限 512 KB），刷新后可恢复；报告含条目原文摘录，不上传。
+  超过上限、取消审查或点「清除报告」后不会保留。
 - 角色卡字段按上限裁剪（描述 4000 / greeting 3000 / 备选 6 条），报告里会标注截断。
 - 降级解析（Markdown 表格）不提供跳转与快速修复，必须重新审查拿到结构化结果。

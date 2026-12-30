@@ -440,3 +440,96 @@ export function describeSources(conflict) {
 export function hasUnverifiedQuotes(report) {
   return asList(report?.conflicts).some(conflict => !conflict.quoteOk);
 }
+
+/* ---------------------- 审查报告本地留存（worldbook-audit/v1） ---------------------- */
+
+export const AUDIT_SAVED_VERSION = 1;
+export const AUDIT_SAVED_MAX_BYTES = 512 * 1024;
+const AUDIT_SAVED_MAX_SKIPPED = 500;
+
+function sanitizeSavedMeta(raw) {
+  const meta = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    chars: Math.max(0, Math.floor(Number(meta.chars) || 0)),
+    truncated: Math.max(0, Math.floor(Number(meta.truncated) || 0)),
+    failed: Math.max(0, Math.floor(Number(meta.failed) || 0)),
+    skipped: asList(meta.skipped).slice(0, AUDIT_SAVED_MAX_SKIPPED)
+      .filter(item => item && typeof item === 'object' && !Array.isArray(item))
+      .map(item => ({ uid: strictUid(item.uid), name: text(item.name).slice(0, 200) })),
+  };
+}
+
+/**
+ * 生成可写入扩展设置的审查报告快照（只含报告与展示元信息，不含提示词 / 密钥）。
+ * 结构异常或序列化超过上限时返回 null，由调用方提示并清空旧留存。
+ */
+export function buildSavedAudit(report, meta = {}, now = Date.now()) {
+  if (!report || typeof report !== 'object' || Array.isArray(report)) return null;
+  if (report.schema !== AUDIT_SCHEMA || !Array.isArray(report.conflicts)) return null;
+  if (!report.meta || typeof report.meta !== 'object' || Array.isArray(report.meta)) return null;
+  const fingerprint = report.meta.fingerprint;
+  if (!fingerprint || typeof fingerprint !== 'object' || Array.isArray(fingerprint)) return null;
+  const saved = {
+    schemaVersion: AUDIT_SAVED_VERSION,
+    savedAt: Math.max(0, Math.floor(Number(now) || 0)),
+    report,
+    meta: sanitizeSavedMeta(meta),
+  };
+  let json;
+  try { json = JSON.stringify(saved); } catch { return null; }
+  if (!json || json.length > AUDIT_SAVED_MAX_BYTES) return null;
+  return JSON.parse(json);
+}
+
+/**
+ * 恢复本地留存的审查报告。
+ * 报告内容按当前条目重新校验 uid / 引用，但保留保存时的条目指纹，
+ * 这样刷新后如果涉及条目被改过，auditStaleness 仍能判定失效。
+ */
+export function restoreSavedAudit(raw, { book = '', entries = [] } = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '没有可恢复的审查报告' };
+  }
+  if (raw.schemaVersion !== AUDIT_SAVED_VERSION) {
+    return { ok: false, error: `保存的审查报告版本不受支持：${raw.schemaVersion}` };
+  }
+  const saved = raw.report;
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+    return { ok: false, error: '保存的审查报告结构异常' };
+  }
+  if (saved.schema !== AUDIT_SCHEMA) {
+    return { ok: false, error: `保存的审查报告契约不匹配：${saved.schema || '未知'}` };
+  }
+  if (!Array.isArray(saved.conflicts)) return { ok: false, error: '保存的审查报告缺少冲突列表' };
+  const savedMeta = saved.meta && typeof saved.meta === 'object' && !Array.isArray(saved.meta) ? saved.meta : null;
+  if (!savedMeta || typeof savedMeta.book !== 'string') {
+    return { ok: false, error: '保存的审查报告缺少来源世界书' };
+  }
+  const fingerprint = savedMeta.fingerprint;
+  if (!fingerprint || typeof fingerprint !== 'object' || Array.isArray(fingerprint)) {
+    return { ok: false, error: '保存的审查报告缺少条目指纹' };
+  }
+  const safeFingerprint = {};
+  for (const [uid, hash] of Object.entries(fingerprint)) {
+    if (/^\d+$/.test(uid) && typeof hash === 'string' && /^[0-9a-f]{8}$/.test(hash)) safeFingerprint[uid] = hash;
+  }
+  const sameBook = savedMeta.book === String(book);
+  let report;
+  try {
+    report = normalizeAuditReport(saved, {
+      book: savedMeta.book,
+      entries: sameBook ? entries : [],
+      scope: ['all', 'sel', 'cur'].includes(savedMeta.scope) ? savedMeta.scope : 'all',
+      batches: savedMeta.batches,
+      degraded: !!savedMeta.degraded,
+      charIncluded: !!savedMeta.charIncluded,
+      at: savedMeta.at,
+    });
+  } catch (err) {
+    return { ok: false, error: `保存的审查报告无法解析：${err.message || err}` };
+  }
+  report.meta.fingerprint = safeFingerprint;
+  report.meta.entries = Math.max(0, Math.floor(Number(savedMeta.entries) || 0));
+  report.meta.batches = Math.max(1, Math.floor(Number(savedMeta.batches) || 1));
+  return { ok: true, report, meta: sanitizeSavedMeta(raw.meta), savedAt: Math.max(0, Math.floor(Number(raw.savedAt) || 0)) };
+}

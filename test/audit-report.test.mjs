@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  AUDIT_SAVED_MAX_BYTES,
+  AUDIT_SAVED_VERSION,
   auditStaleness,
+  buildSavedAudit,
   countSeverities,
   describeSources,
   fingerprintEntries,
@@ -11,6 +14,7 @@ import {
   mergeAuditReports,
   normalizeAuditReport,
   parseAuditMarkdown,
+  restoreSavedAudit,
 } from '../src/audit-report.js';
 import { AUDIT_SCHEMA } from '../src/audit-prompts.js';
 
@@ -255,4 +259,101 @@ test('parseAuditMarkdown：严重程度包含匹配与转义竖线', () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].severity, '致命');
   assert.equal(rows[0].summary, '甲|乙 描述矛盾');
+});
+
+test('buildSavedAudit 生成可留存快照且不包含提示词 / 密钥', () => {
+  const report = normalizeAuditReport(rawReport(), { book: '验收世界书', entries, scope: 'sel', batches: 2, at: 123 });
+  const saved = buildSavedAudit(report, {
+    chars: 88, truncated: 1, failed: 1,
+    skipped: [{ uid: 2, name: '灯塔', content: '不应保留正文' }],
+    prompt: '密钥提示词', key: 'sk-secret',
+  }, 1700000000000);
+  assert.equal(saved.schemaVersion, AUDIT_SAVED_VERSION);
+  assert.equal(saved.savedAt, 1700000000000);
+  assert.deepEqual(Object.keys(saved).sort(), ['meta', 'report', 'savedAt', 'schemaVersion']);
+  assert.equal(saved.meta.chars, 88);
+  assert.equal(saved.meta.truncated, 1);
+  assert.equal(saved.meta.failed, 1);
+  assert.deepEqual(saved.meta.skipped, [{ uid: 2, name: '灯塔' }], '跳过清单只保留 uid / name');
+  assert.equal(JSON.stringify(saved).includes('sk-secret'), false, '留存不得包含密钥');
+  assert.equal(JSON.stringify(saved).includes('密钥提示词'), false, '留存不得包含审查提示词');
+  assert.notEqual(saved.report, report, '快照应为独立副本');
+});
+
+test('restoreSavedAudit 恢复报告并保留保存时的指纹与送审元信息', () => {
+  const report = normalizeAuditReport(rawReport(), {
+    book: '验收世界书', entries, scope: 'sel', batches: 2, degraded: true, charIncluded: true, at: 123,
+  });
+  const saved = buildSavedAudit(report, { chars: 200, truncated: 1, failed: 0, skipped: [{ uid: 3, name: '无关' }] });
+  const restored = restoreSavedAudit(saved, { book: '验收世界书', entries });
+  assert.equal(restored.ok, true);
+  assert.equal(restored.report.meta.book, '验收世界书');
+  assert.equal(restored.report.meta.scope, 'sel');
+  assert.equal(restored.report.meta.entries, 3, '送审条数应保留审查时的值');
+  assert.equal(restored.report.meta.batches, 2);
+  assert.equal(restored.report.meta.degraded, true);
+  assert.equal(restored.report.meta.charIncluded, true);
+  assert.deepEqual(restored.report.meta.fingerprint, report.meta.fingerprint);
+  assert.equal(restored.report.conflicts.length, 1);
+  assert.equal(restored.report.conflicts[0].quoteOk, true);
+  assert.equal(restored.report.wording.length, 1);
+  assert.equal(restored.report.pending.length, 1);
+  assert.deepEqual(restored.meta.skipped, [{ uid: 3, name: '无关' }]);
+  assert.equal(auditStaleness(restored.report, { book: '验收世界书', entries }).stale, false);
+});
+
+test('restoreSavedAudit 保留指纹：条目变更 / 删除 / 切书后仍判失效，且不伪造可定位', () => {
+  const report = normalizeAuditReport(rawReport(), { book: '验收世界书', entries });
+  const saved = buildSavedAudit(report, { chars: 10 });
+  const changedEntries = entries.map(entry => (entry.uid === 1 ? { ...entry, content: entry.content + '（改动）' } : entry));
+  const changed = restoreSavedAudit(saved, { book: '验收世界书', entries: changedEntries });
+  assert.equal(changed.ok, true);
+  const changedStale = auditStaleness(changed.report, { book: '验收世界书', entries: changedEntries });
+  assert.equal(changedStale.stale, true);
+  assert.match(changedStale.reason, /涉及条目内容已变更 1 条/);
+
+  const withoutLighthouse = entries.filter(entry => entry.uid !== 2);
+  const deleted = restoreSavedAudit(saved, { book: '验收世界书', entries: withoutLighthouse });
+  const deletedStale = auditStaleness(deleted.report, { book: '验收世界书', entries: withoutLighthouse });
+  assert.equal(deletedStale.stale, true);
+  assert.match(deletedStale.reason, /涉及条目已删除 1 条/);
+
+  const otherBook = restoreSavedAudit(saved, { book: '另一本书', entries });
+  assert.equal(otherBook.ok, true);
+  const otherStale = auditStaleness(otherBook.report, { book: '另一本书', entries });
+  assert.equal(otherStale.stale, true);
+  assert.match(otherStale.reason, /报告来自《验收世界书》/);
+  assert.equal(otherBook.report.conflicts[0].sources.every(source => !source.uidValid), true,
+    '切书恢复时不得把另一本书的同 uid 当成本书条目');
+  assert.equal(otherBook.report.conflicts[0].locatable, false);
+});
+
+test('restoreSavedAudit 拒绝损坏或版本不匹配的留存，buildSavedAudit 拒绝异常与超大报告', () => {
+  assert.equal(buildSavedAudit(null, {}), null);
+  assert.equal(buildSavedAudit({ schema: 'worldbook-audit/v2', conflicts: [], meta: { fingerprint: {} } }, {}), null);
+  assert.equal(buildSavedAudit({ schema: AUDIT_SCHEMA, conflicts: [], meta: {} }, {}), null, '缺少指纹不得留存');
+  const report = normalizeAuditReport(rawReport(), { book: '验收世界书', entries });
+  const saved = buildSavedAudit(report, {});
+  assert.equal(restoreSavedAudit(null).ok, false);
+  assert.equal(restoreSavedAudit({ ...saved, schemaVersion: 2 }).ok, false);
+  assert.equal(restoreSavedAudit({ ...saved, report: { ...saved.report, schema: 'worldbook-audit/v9' } }).ok, false);
+  assert.equal(restoreSavedAudit({ ...saved, report: { ...saved.report, conflicts: 'bad' } }).ok, false);
+  assert.equal(restoreSavedAudit({ ...saved, report: { ...saved.report, meta: { ...saved.report.meta, book: 123 } } }).ok, false);
+  assert.equal(restoreSavedAudit({ ...saved, report: { ...saved.report, meta: { ...saved.report.meta, fingerprint: null } } }).ok, false);
+
+  const dirty = {
+    ...saved,
+    report: { ...saved.report, meta: { ...saved.report.meta, fingerprint: { 1: 'ok-not-hash', bad: '12345678', 2: 'deadbeef' } } },
+    meta: { chars: -5, truncated: '3', failed: 2.9, skipped: [{ uid: '7', name: '条目' }, 'bad'] },
+  };
+  const restored = restoreSavedAudit(dirty, { book: '验收世界书', entries });
+  assert.equal(restored.ok, true);
+  assert.deepEqual(restored.report.meta.fingerprint, { 2: 'deadbeef' }, '损坏指纹应被过滤');
+  assert.deepEqual(restored.meta, { chars: 0, truncated: 3, failed: 2, skipped: [{ uid: 7, name: '条目' }] });
+
+  const huge = normalizeAuditReport({
+    schema: AUDIT_SCHEMA,
+    conflicts: [{ summary: 'x'.repeat(AUDIT_SAVED_MAX_BYTES + 1), type: '时间线冲突', severity: '致命', nature: '显性', sources: [] }],
+  }, { book: '验收世界书', entries });
+  assert.equal(buildSavedAudit(huge, {}), null, '超过上限的报告不得写入设置');
 });

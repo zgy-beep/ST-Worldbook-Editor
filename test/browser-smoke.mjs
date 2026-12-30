@@ -614,6 +614,8 @@ try {
   assert.equal(auditCancelled.applyButtons, 0, '取消审查后不得提供应用按钮');
   assert.equal(auditCancelled.stopVisible, false, '取消完成后应隐藏取消按钮');
   assert.equal(auditCancelled.spinVisible, false, '取消完成后应隐藏 spinner');
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.auditSaved), null,
+    '取消审查后不得保留上一份报告的本地留存');
   await page.evaluate(() => { window.aiDelayMs = 0; replyKind = 'audit'; });
   // 重新生成一份报告，供后面的「切书失效」场景使用
   await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditgo]').click();
@@ -1419,6 +1421,41 @@ try {
   assert.ok(mobileBar.visible,
     `移动端选中后编辑区标题栏应可见 (barTop=${mobileBar.barTop} panelTop=${mobileBar.panelTop})`);
 
+  // 0.15.0：审查报告跨刷新留存——审查完成后写入扩展设置（不含提示词），新实例打开时恢复
+  await page.locator('.nvui-bottom-nav-item[data-key="ai"]').click();
+  await page.waitForTimeout(250);
+  await page.locator('[data-a=aimode][data-k=audit]').click();
+  await page.locator('#wbe-ai-audit').waitFor();
+  await page.evaluate(() => {
+    const acc = document.querySelector('#wbe-acc-audit');
+    if (acc && !acc.classList.contains('is-open')) acc.querySelector('.nvui-acc-head')?.click();
+  });
+  await page.waitForTimeout(350);
+  await page.evaluate(() => { replyKind = 'audit'; });
+  await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditgo]').click();
+  await page.locator('#wbe-audit-report .wbe-audit-tr').first().waitFor();
+  const savedAudit = await page.evaluate(() => {
+    const saved = settings.st_worldbook_editor.auditSaved;
+    return saved ? {
+      schemaVersion: saved.schemaVersion,
+      keys: Object.keys(saved).sort(),
+      book: saved.report?.meta?.book,
+      conflicts: saved.report?.conflicts?.length,
+      fingerprints: Object.keys(saved.report?.meta?.fingerprint || {}).length,
+      metaChars: saved.meta?.chars,
+      hasPrompt: 'prompt' in saved || 'prompt' in (saved.report || {}) || 'prompt' in (saved.meta || {}),
+      metaText: document.querySelector('#wbe-audit-meta')?.textContent || '',
+    } : null;
+  });
+  assert.equal(savedAudit?.schemaVersion, 1, '审查完成后应把报告写入扩展设置');
+  assert.deepEqual(savedAudit.keys, ['meta', 'report', 'savedAt', 'schemaVersion']);
+  assert.equal(savedAudit.book, '验收世界书');
+  assert.equal(savedAudit.conflicts, 2);
+  assert.ok(savedAudit.fingerprints >= 1, '留存报告应带涉及条目指纹');
+  assert.ok(savedAudit.metaChars > 0);
+  assert.equal(savedAudit.hasPrompt, false, '留存报告不得包含审查提示词');
+  assert.match(savedAudit.metaText, /已本地保存/, '报告元信息应说明已本地保存');
+
   // Disabling and activating must clean up and recreate exactly one menu/panel.
   await page.evaluate(async()=>{
     if(extension.onDisable) await extension.onDisable();
@@ -1446,6 +1483,34 @@ try {
     return acc ? acc.classList.contains('is-open') : null;
   });
   assert.equal(accRestored, false, '重建面板后折叠条应保持折叠状态');
+
+  // 0.15.0：新实例（重新启用）打开后从设置恢复审查报告；来源书与条目未变时应可继续修复
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length > 2);
+  await page.locator('.nvui-bottom-nav-item[data-key="ai"]').click();
+  await page.waitForTimeout(250);
+  await page.locator('[data-a=aimode][data-k=audit]').click();
+  await page.locator('#wbe-ai-audit').waitFor();
+  await page.evaluate(() => {
+    const acc = document.querySelector('#wbe-acc-audit');
+    if (acc && !acc.classList.contains('is-open')) acc.querySelector('.nvui-acc-head')?.click();
+  });
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-audit-report .wbe-audit-tr').length > 0);
+  const restoredAudit = await page.evaluate(() => ({
+    status: document.querySelector('#wbe-audit-status')?.textContent || '',
+    meta: document.querySelector('#wbe-audit-meta')?.textContent || '',
+    rows: document.querySelectorAll('#wbe-audit-report .wbe-audit-tr:not(.wbe-audit-th)').length,
+    fixButtons: document.querySelectorAll('#wbe-audit-report [data-a=auditfix]').length,
+    stale: /审查结果已失效/.test(document.querySelector('#wbe-audit-report')?.textContent || ''),
+  }));
+  assert.match(restoredAudit.status, /已恢复上次审查报告/, '新实例应从设置恢复上次审查报告');
+  assert.match(restoredAudit.status, /发现 2 处矛盾/);
+  assert.match(restoredAudit.meta, /来源《验收世界书》/);
+  assert.equal(restoredAudit.rows, 2);
+  assert.equal(restoredAudit.stale, false, '来源书与条目未变时恢复的报告不应失效');
+  assert.equal(restoredAudit.fixButtons, 2, '恢复后应仍可对可定位冲突发起修复');
+  await page.locator('[data-a=auditclear]').click();
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.auditSaved), null,
+    '清除报告必须同时清掉本地留存');
 
   // 自定义预设跨停用 / 重新启用仍在；删除取消/确认都不改当前编排。
   await page.locator('.nvui-bottom-nav-item[data-key="jb"]').click();
