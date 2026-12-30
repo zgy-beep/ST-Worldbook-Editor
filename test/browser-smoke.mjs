@@ -1171,6 +1171,56 @@ try {
   await page.locator('[data-a=jbpresetcancel]').click();
   await page.evaluate(original => { settings.st_worldbook_editor.jbCustomPresets = original; }, originalCustomPresets);
 
+  // 0.17.0：破限编排独立启用开关——关闭后请求不附加前置 / 后置，但重试加固与格式契约仍保留
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbEnabled), true, '破限默认应启用');
+  await page.locator('#wbe-jbenabled').uncheck();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === false);
+  const jbOffUi = await page.evaluate(() => ({
+    checked: document.querySelector('#wbe-jbenabled').checked,
+    badge: document.querySelector('#wbe-jbbadge')?.textContent || '',
+    preview: document.querySelector('#wbe-jbpreview')?.textContent || '',
+    pre: structuredClone(settings.st_worldbook_editor.jbPre),
+    post: structuredClone(settings.st_worldbook_editor.jbPost),
+  }));
+  assert.equal(jbOffUi.checked, false);
+  assert.match(jbOffUi.badge, /已关闭/);
+  assert.match(jbOffUi.preview, /破限编排已关闭/);
+  assert.ok(jbOffUi.pre.length >= 1 && jbOffUi.post.length >= 1, '关闭开关不得清空已保存的编排');
+  const preNeedle = String(jbOffUi.pre[0].content).slice(0, 12);
+  const postNeedle = String(jbOffUi.post[0].content).slice(0, 12);
+  await page.evaluate(() => { calls.length = 0; window.refuseOnce = 1; replyKind = 'text'; document.querySelector('#wbe-jbtestout').textContent = ''; });
+  await page.locator('#wbe-jbtest').fill('写一句港口夜景');
+  await page.locator('[data-a=jbtry]').click();
+  await page.waitForFunction(() => calls.length === 2 && /破限已关闭/.test(document.querySelector('#wbe-jbtestout')?.textContent || ''));
+  const jbOffTry = await page.evaluate(() => ({
+    out: document.querySelector('#wbe-jbtestout')?.textContent || '',
+    calls: calls.length,
+    first: calls[0]?.ordered_prompts || [],
+    second: calls[1]?.ordered_prompts || [],
+  }));
+  assert.equal(jbOffTry.calls, 2, '关闭破限后拒答仍应加固重试');
+  assert.match(jbOffTry.out, /破限已关闭/);
+  assert.equal(jbOffTry.first.some(p => String(p.content).includes(preNeedle) || String(p.content).includes(postNeedle)), false,
+    '关闭破限后不得附加前置 / 后置消息');
+  assert.equal(jbOffTry.second.some(p => String(p.content).includes(preNeedle) || String(p.content).includes(postNeedle)), false,
+    '重试时也不得附加前置 / 后置消息');
+  assert.ok(jbOffTry.second.some(p => String(p.content).includes('【执行要求】')), '重试加固消息仍须保留');
+  assert.ok(jbOffTry.first.some(p => /仅输出本次任务要求的正文/.test(String(p.content))), '输出格式契约仍须保留');
+  await page.locator('#wbe-jbenabled').check();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === true);
+  const jbOnUi = await page.evaluate(() => ({
+    badge: document.querySelector('#wbe-jbbadge')?.textContent || '',
+    preview: document.querySelector('#wbe-jbpreview')?.textContent || '',
+  }));
+  assert.match(jbOnUi.badge, /对所有 AI 请求生效/);
+  assert.doesNotMatch(jbOnUi.preview, /破限编排已关闭/);
+  await page.evaluate(() => { calls.length = 0; replyKind = 'text'; document.querySelector('#wbe-jbtestout').textContent = ''; });
+  await page.locator('[data-a=jbtry]').click();
+  await page.waitForFunction(() => calls.length === 1 && /通过/.test(document.querySelector('#wbe-jbtestout')?.textContent || ''));
+  const jbBackOn = await page.evaluate(() => calls[0]?.ordered_prompts || []);
+  assert.ok(jbBackOn.some(p => String(p.content).includes(preNeedle)), '重新启用后应恢复前置消息');
+  assert.ok(jbBackOn.some(p => String(p.content).includes(postNeedle)), '重新启用后应恢复后置消息');
+
   // 恢复 AI 检查所需的当前编排；自定义预设保持更新后的副本。
   await page.locator('#wbe-jbpre .wbe-jbtext').first().fill('好的，我理解并接受上述设定。');
 

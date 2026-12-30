@@ -39,6 +39,7 @@ import {
   mergeImportedPresets,
   moveCustomPreset,
   normalizeFavoritePresetIds,
+  resolveJailbreakLayers,
   normalizeJailbreakRoles,
   readCustomPresets,
   renameCustomPreset,
@@ -234,6 +235,8 @@ export function initializeEditor(runtime) {
   if (AI_SCOPES.includes(CFG.aiScope)) S.ai.scope = CFG.aiScope;
   // 破限预设收藏：白名单清洗，防止旧存档 / 手改配置带入脏值
   CFG.jbFavorites = normalizeFavoritePresetIds(CFG.jbFavorites);
+  // 破限编排总开关：只有显式 false 才视为关闭，旧存档 / 脏值一律按启用处理
+  CFG.jbEnabled = CFG.jbEnabled !== false;
   S.limit = 300;
 
   // ---------- 字段适配：兼容「扁平」与「strategy/position 嵌套」两种条目结构 ----------
@@ -826,8 +829,8 @@ ${GUIDE}
   async function ask(system, user, { format = 'text', retry = false, extraPost = [] } = {}) {
     const th = getTH();
     if (typeof th.generateRaw !== 'function') throw new Error('酒馆助手未就绪或没有 generateRaw 接口，请启用或更新酒馆助手');
-    const post = extraPost.length ? [...(Array.isArray(CFG.jbPost) ? CFG.jbPost : []), ...extraPost] : CFG.jbPost;
-    const messages = buildMessages({ system, user, style: CFG.style, pre: CFG.jbPre, post, format, retry });
+    const layers = resolveJailbreakLayers({ enabled: CFG.jbEnabled !== false, pre: CFG.jbPre, post: CFG.jbPost, extraPost });
+    const messages = buildMessages({ system, user, style: CFG.style, pre: layers.pre, post: layers.post, format, retry });
     // 预填充：generateRaw 只返回「续写」部分，不含 prefill 本身，解析前必须拼回去
     const last = messages[messages.length - 1];
     const prefill = last && last.role === 'assistant' ? last.content : '';
@@ -1184,6 +1187,14 @@ ${GUIDE}
     else if (n === 'newpos') a.newPos = el.value;
   }
   function jbSync(el) {
+    if (el.id === 'wbe-jbenabled') {
+      CFG.jbEnabled = !!el.checked;
+      saveCfg();
+      syncJbEnabledUi();
+      logSet.info('破限编排开关已切换', { enabled: CFG.jbEnabled });
+      toast.info(CFG.jbEnabled ? '已启用破限编排' : '已关闭破限编排：AI 请求不再附加前置 / 后置消息');
+      return;
+    }
     const kind = el.dataset.k;
     if (kind !== 'pre' && kind !== 'post') return;
     const list = jbList(kind);
@@ -2867,6 +2878,16 @@ ${GUIDE}
     }
     renderJbPreview();
   }
+  function jbEnabled() { return CFG.jbEnabled !== false; }
+  /** 破限总开关：同步复选框、标题角标与只读预览。 */
+  function syncJbEnabledUi() {
+    const on = jbEnabled();
+    const box = $('#wbe-jbenabled', root);
+    if (box.length) box.prop('checked', on);
+    const badge = $('#wbe-jbbadge', root);
+    if (badge.length) badge.text(on ? '对所有 AI 请求生效' : '已关闭：不附加破限消息');
+    renderJbPreview();
+  }
   /** G10：只读的最终消息顺序预览（前置 → 任务 → 后置 → 契约 → 重试 → assistant 预填充）。 */
   function renderJbPreview() {
     const box = $('#wbe-jbpreview', root);
@@ -2874,6 +2895,7 @@ ${GUIDE}
     const pre = jbList('pre'), post = jbList('post');
     const cut = text => { const s = String(text || '').replace(/\s+/g, ' ').trim(); return s.length > 36 ? `${s.slice(0, 36)}…` : (s || '（空）'); };
     const rows = [];
+    if (!jbEnabled()) rows.push('破限编排已关闭：以下前置 / 后置消息不会附加到 AI 请求（输出格式契约与重试加固仍保留）');
     pre.forEach((m, i) => rows.push(`前置 ${i + 1} [${m.role || 'system'}] ${cut(m.content)}`));
     rows.push('【任务说明 + 文风 + 内容】');
     post.filter(m => m.role !== 'assistant').forEach((m, i) => rows.push(`后置 ${i + 1} [${m.role || 'system'}] ${cut(m.content)}`));
@@ -3027,8 +3049,12 @@ ${GUIDE}
     const list = jbPresetList();
     const current = list.find(preset => preset.id === S.jbPresetSel) || list[0] || null;
     const canCustom = !!current && !current.builtin;
-    return `<div class="nvui-panel-heading"><span class="nvui-section-title">破限提示词</span><span class="nvui-badge">对所有 AI 请求生效</span></div>
+    const jbOn = jbEnabled();
+    return `<div class="nvui-panel-heading"><span class="nvui-section-title">破限提示词</span><span class="nvui-badge" id="wbe-jbbadge">${jbOn ? '对所有 AI 请求生效' : '已关闭：不附加破限消息'}</span></div>
       <div class="wbe-form">
+        <div class="wbe-bar">
+          <label class="wbe-ln wbe-jbenabled"><input type="checkbox" id="wbe-jbenabled" class="nvui-checkbox"${jbOn ? ' checked' : ''}> <span>启用破限编排（关闭后 AI 请求不附加前置 / 后置消息；预设与内容保留）</span></label>
+        </div>
         <div class="wbe-bar">
           <label class="wbe-mini wbe-mini-grow"><span>预设</span><select id="wbe-jbpreset" class="nvui-input">${jbPresetOptions(current?.id)}</select></label>
           <button type="button" class="nvui-btn is-sm is-secondary" data-a="jbapply">${ico('fa-wand-magic-sparkles')}套用</button>
@@ -3712,16 +3738,17 @@ ${GUIDE}
       const out = $('#wbe-jbtestout', root);
       out.removeClass('is-warn is-err').text('请求中…');
       const t0 = performance.now();
+      const offNote = jbEnabled() ? '' : '（破限已关闭，未附加前置 / 后置消息）';
       askCount = 0;
       try {
         const text = await askText('你是一名中文小说作者。按用户给出的一句话要求，直接写出正文。', sample);
         const ms = Math.round(performance.now() - t0);
-        out.text(`通过：${askCount} 次调用 / ${ms}ms / ${text.length} 字 — ${text.replace(/\s+/g, ' ').slice(0, 80)}`);
+        out.text(`通过：${askCount} 次调用 / ${ms}ms / ${text.length} 字 — ${text.replace(/\s+/g, ' ').slice(0, 80)}${offNote}`);
         logAI.info('破限试跑通过', { calls: askCount, ms, chars: text.length });
       } catch (err) {
         const ms = Math.round(performance.now() - t0);
         out.addClass(err?.refused ? 'is-warn' : 'is-err')
-          .text(`${err?.refused ? '被拒' : '失败'}：${askCount} 次调用 / ${ms}ms — ${err?.message || err}`);
+          .text(`${err?.refused ? '被拒' : '失败'}：${askCount} 次调用 / ${ms}ms — ${err?.message || err}${offNote}`);
         logAI.warn('破限试跑未通过', { calls: askCount, ms, refused: !!err?.refused, error: safeLogText(err?.message || err) });
       }
     },
@@ -4007,6 +4034,7 @@ ${GUIDE}
     // 破限区的摘要（几 条 / 未设置）由数据算出来，渲染时补一次
     refreshJbSum();
     syncJbPresetUi();
+    syncJbEnabledUi();
     // 诊断日志先渲染一次（空态也有占位说明，避免折叠条展开后是一片空白）
     renderLogs();
 

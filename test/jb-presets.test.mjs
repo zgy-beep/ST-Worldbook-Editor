@@ -23,6 +23,7 @@ import {
   normalizeJailbreakRoles,
   readCustomPresets,
   renameCustomPreset,
+  resolveJailbreakLayers,
   sortPresetsByFavorites,
   toggleFavoritePreset,
   updateCustomPreset,
@@ -519,4 +520,23 @@ test('moveCustomPreset 只调整有效自定义预设顺序并保留未知字段
   assert.equal(moveCustomPreset(presets, 'custom:missing', 'up').ok, false);
   assert.equal(moveCustomPreset(presets, 'custom:a', 'left').ok, false);
   assert.equal(moveCustomPreset('corrupt', 'custom:a', 'up').ok, false);
+});
+
+test('resolveJailbreakLayers 关闭时丢弃前置/后置但保留重试加固', () => {
+  const pre = [msg('system', '前置 A')];
+  const post = [msg('system', '后置 B'), msg('assistant', '预填充 C\n\n')];
+  const extra = [msg('system', '【执行要求】加固')];
+  const on = resolveJailbreakLayers({ enabled: true, pre, post, extraPost: extra });
+  assert.equal(on.pre, pre, '启用时前置原样透传');
+  assert.deepEqual(on.post.map(m => m.content), ['后置 B', '预填充 C\n\n', '【执行要求】加固'], '启用时加固消息拼在后置末尾');
+  assert.equal(resolveJailbreakLayers({ enabled: true, pre, post }).post, post, '无加固时后置原样透传');
+  const off = resolveJailbreakLayers({ enabled: false, pre, post, extraPost: extra });
+  assert.deepEqual(off.pre, [], '关闭时不附加任何前置消息');
+  assert.deepEqual(off.post, extra, '关闭时只保留本次请求的加固消息');
+  const offNoExtra = resolveJailbreakLayers({ enabled: false, pre: 'corrupt', post: 'corrupt' });
+  assert.deepEqual(offNoExtra, { pre: [], post: [] }, '关闭时忽略损坏的前置/后置配置');
+  const corruptWithExtra = resolveJailbreakLayers({ enabled: true, pre: [], post: 'corrupt', extraPost: extra });
+  assert.deepEqual(corruptWithExtra.post, extra, '启用时损坏的后置不阻止加固消息');
+  assert.deepEqual(resolveJailbreakLayers().pre, undefined, '缺省参数不报错');
+  assert.deepEqual(resolveJailbreakLayers().post, undefined);
 });

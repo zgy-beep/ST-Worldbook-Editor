@@ -453,6 +453,24 @@ test('0.16.0 preset favorites and custom preset ordering are wired',()=>{
   assert.match(editor,/if \(favs\.includes\(id\)\) CFG\.jbFavorites = favs\.filter\(item => item !== id\);/);
 });
 
+test('0.17.0 jailbreak enable switch gates pre/post but keeps retry reinforcement',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const presets=read('src/jb-presets.js');
+  const runtime=read('src/runtime.js');
+  assert.match(runtime,/jbEnabled: true/);
+  assert.match(presets,/export function resolveJailbreakLayers\(/);
+  for(const token of [
+    'resolveJailbreakLayers','jbEnabled','wbe-jbenabled','wbe-jbbadge','syncJbEnabledUi',
+    '破限编排已关闭','已关闭：不附加破限消息',
+  ]) {
+    assert.ok(editor.includes(token),'缺少 '+token);
+  }
+  assert.match(editor,/CFG\.jbEnabled = CFG\.jbEnabled !== false;/);
+  assert.match(editor,/const layers = resolveJailbreakLayers\(\{ enabled: CFG\.jbEnabled !== false, pre: CFG\.jbPre, post: CFG\.jbPost, extraPost \}\);/);
+  assert.match(editor,/if \(el\.id === 'wbe-jbenabled'\)/);
+  assert.match(editor,/syncJbEnabledUi\(\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

@@ -249,6 +249,14 @@ npm run test:browser
   启动时用 `normalizeFavoritePresetIds` 清洗 `CFG.jbFavorites`。
   测试：`test/jb-presets.test.mjs` 新增 3 项（共 24）、`ui-contract` 0.16.0 守卫、冒烟覆盖收藏内置 / 取消收藏 / 保存第二预设 / 上移下移 /
   收藏置顶不改存储顺序 / 删除清理收藏；测试总数 174。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载）：破限页收藏 / 上移 / 下移按钮可见；内置预设下重命名 / 删除 / 上移 / 下移禁用、收藏可用；
+  自定义预设下重命名 / 删除 / 收藏可用，首项上移禁用、下移可用；未点击写操作，验收前后设置一致，无扩展报错。
+- **破限编排独立启用开关（0.17.0，2026-12-30）**：`DEFAULT_SETTINGS` 新增 `jbEnabled: true`（读取时 `CFG.jbEnabled = CFG.jbEnabled !== false`，只有显式 false 才算关闭）；
+  `src/jb-presets.js` 新增零依赖 `resolveJailbreakLayers({ enabled, pre, post, extraPost })`：关闭时前置返回 `[]`、后置只保留本次请求的加固消息 `extraPost`，
+  启用时保持原样（有加固拼在后置末尾）；`ask()` 改用它后再交给 `buildMessages`，因此关闭破限不影响输出格式契约与拒答 / JSON 重试加固。
+  UI：破限页顶部 `#wbe-jbenabled` 复选框（`jbSync` 处理并 `saveCfg`），标题角标 `#wbe-jbbadge`、`syncJbEnabledUi()` 同步复选框 / 角标 / 预览；
+  `renderJbPreview()` 在关闭时首行提示「破限编排已关闭…」，`jbtry` 输出末尾追加「（破限已关闭，未附加前置 / 后置消息）」。
+  测试：`test/jb-presets.test.mjs` 新增 1 项（共 25）、`ui-contract` 0.17.0 守卫、冒烟覆盖关闭后拒答重试仍带加固且不含前置 / 后置、重新启用恢复前置 / 后置；测试总数 176。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

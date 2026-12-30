@@ -450,6 +450,19 @@ export function normalizeJailbreakRoles(pre, post) {
   return { pre: nextPre, post: nextPost, changed: changes.length, changes };
 }
 
+/**
+ * 解析本次请求实际附加的破限前置 / 后置消息。
+ * 关闭破限（enabled === false）时完全不附加用户的前置 / 后置编排，
+ * 但重试加固消息（extraPost）属于本次请求的容错链路，仍然保留。
+ * 开启时保持既有行为：post 原样透传，有 extraPost 时拼在末尾。
+ */
+export function resolveJailbreakLayers({ enabled = true, pre, post, extraPost = [] } = {}) {
+  const extra = Array.isArray(extraPost) ? extraPost : [];
+  if (enabled === false) return { pre: [], post: extra };
+  const mergedPost = extra.length ? [...(Array.isArray(post) ? post : []), ...extra] : post;
+  return { pre, post: mergedPost };
+}
+
 /* ---------------------- 破限预设收藏与自定义预设排序 ---------------------- */
 
 export const JB_FAVORITES_MAX = 50;
