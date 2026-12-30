@@ -355,3 +355,26 @@ test('AI 审查（只读）与快速修复契约已接入（issue #1）',()=>{
   assert.match(editor,/待确认/);
   assert.match(editor,/报告已失效/);
 });
+
+
+test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用
+  assert.match(editor,/fingerprintEntries/);
+  assert.match(editor,/const entryFingerprint = entry =>/);
+  assert.match(editor,/function resultStale/);
+  assert.match(editor,/function aiStaleInfo/);
+  assert.match(editor,/fp: entryFingerprint\(entry\)/);
+  assert.match(editor,/AI 建议已失效/);
+  assert.match(editor,/条目已变更/);
+  assert.match(editor,/data-a="aiapply"\$\{stale\.stale \? ' disabled' : ''\}/);
+  // 切书即清理旧建议 / 推荐 / 选区改写，避免切走再切回后复活
+  assert.match(editor,/旧建议已失效/);
+  assert.match(editor,/S\.lastRecom = null/);
+  assert.match(editor,/S\.selRes = null/);
+  // 跨书撤销必须走内联确认，并且与写操作共用队列
+  assert.match(editor,/撤销将切回世界书/);
+  assert.match(editor,/confirmText: '切回并撤销'/);
+  assert.match(editor,/const job = actQueue\.then\(async \(\) => \{/);
+  assert.match(editor,/const s = S\.undo\[S\.undo\.length - 1\]/);
+});

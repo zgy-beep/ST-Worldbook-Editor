@@ -607,6 +607,27 @@ try {
   await page.locator('#wbe-tab-entries').click();
   await page.selectOption('#wbe-book', '验收世界书');
   await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length > 2);
+
+  // 0.13.0：跨书撤销必须内联确认；取消不切书，确认后切回来源书并恢复快照
+  await page.locator('#wbe-items .wbe-row').first().click();
+  const undoBefore = await page.evaluate(() => entries[0].content);
+  await page.locator('#wbe-ebody [name=content]').fill(undoBefore + '（撤销测试）');
+  await page.locator('[data-a=save]').click();
+  await page.waitForFunction(() => entries[0].content.includes('撤销测试'));
+  await page.selectOption('#wbe-book', '验收世界书二');
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length === 2);
+  await page.locator('[data-a=undo]').click();
+  await page.locator('#wbe-inline-confirm').waitFor();
+  assert.match(await page.locator('#wbe-inline-confirm').textContent(), /撤销将切回世界书/, '跨书撤销必须说明会切回哪本书');
+  await page.locator('[data-a=confirmcancel]').click();
+  assert.equal(await page.inputValue('#wbe-book'), '验收世界书二', '取消跨书撤销后不得切书');
+  await page.locator('[data-a=undo]').click();
+  await page.locator('#wbe-inline-confirm').waitFor();
+  await page.locator('[data-a=confirmok]').click();
+  await page.waitForFunction(() => document.querySelector('#wbe-book')?.value === '验收世界书');
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length > 2);
+  assert.equal(await page.evaluate(() => entries[0].content.includes('撤销测试')), false, '撤销应恢复保存前的快照');
+
   await page.locator('#wbe-tab-ai').click();
   await page.locator('#wbe-ai-audit').waitFor();
 
@@ -870,6 +891,10 @@ try {
 
   await page.locator('#wbe-tab-ai').click();
   assert.equal(await page.locator('[name=instr]').inputValue(),'润色港口描述');
+  // 0.13.0：切书会作废旧建议，这里重新生成一次再应用
+  await page.evaluate(() => { replyKind = 'batch'; });
+  await page.locator('[data-a=aigo]').click();
+  await page.locator('[data-a=aiapply]:not([disabled])').waitFor();
   await page.locator('[data-a=aiapply]').click();
   await page.waitForFunction(()=>entries[0].content.includes('依海而建'));
   // The updated helper API must receive patches in its own modern shape.
@@ -929,6 +954,38 @@ try {
   const fieldsApplied = await page.evaluate(() => ({ name: entries[0].name, content: entries[0].content }));
   assert.equal(fieldsApplied.name, '港口', '未勾选标题时不得改写标题');
   assert.match(fieldsApplied.content, /AI 改写/);
+
+  // 0.13.0：AI 建议绑定条目指纹；条目变更后旧建议必须失效，按钮禁用且不得写入
+  await page.locator('#wbe-tab-entries').click();
+  await page.locator('#wbe-items .wbe-row').first().click();
+  await page.evaluate(() => { replyKind = 'fields'; });
+  await page.locator('#wbe-tab-ai').click();
+  await page.locator('[data-a=aigo]').click();
+  await page.locator('[data-a=aiapply]').waitFor();
+  assert.equal(await page.locator('[data-a=aiapply]').isDisabled(), false, '刚生成的 AI 建议应可应用');
+  await page.locator('#wbe-tab-entries').click();
+  const staleBase = await page.evaluate(() => entries[0].content);
+  await page.locator('#wbe-ebody [name=content]').fill(staleBase + '（手工修改）');
+  await page.locator('[data-a=save]').click();
+  await page.waitForFunction(() => entries[0].content.includes('手工修改'));
+  await page.locator('#wbe-tab-ai').click();
+  await page.waitForFunction(() => /AI 建议已失效/.test(document.querySelector('#wbe-ai-out')?.textContent || ''));
+  const staleAi = await page.evaluate(() => ({
+    disabled: document.querySelector('[data-a=aiapply]')?.disabled,
+    badge: /条目已变更/.test(document.querySelector('#wbe-ai-out')?.textContent || ''),
+    content: entries[0].content,
+  }));
+  assert.equal(staleAi.disabled, true, '条目变更后应用按钮应禁用');
+  assert.equal(staleAi.badge, true, '失效卡片应标记「条目已变更」');
+  assert.match(staleAi.content, /手工修改/, '失效建议不得写入世界书');
+  await page.locator('#wbe-tab-entries').click();
+  await page.locator('#wbe-tab-ai').click();
+  await page.locator('#wbe-ai-out .wbe-bar [data-a=aigo]').click();
+  await page.waitForFunction(() => {
+    const btn = document.querySelector('[data-a=aiapply]');
+    return btn && !btn.disabled;
+  });
+  await page.locator('#wbe-tab-entries').click();
 
   // G11：分批失败保留已成功批次，并可只重试失败批次
   await page.locator('#wbe-tab-entries').click();

@@ -202,6 +202,13 @@ npm run test:browser
   **这个动作只读**：不写世界书、不碰 `S.ai`，因此不需要 Diff 确认。条目列表的概率不满 100% 时
   在 `.wbe-meta` 里输出 `.wbe-meta-warn` 角标（`--nvui-warn`），改列表行别把这层丢掉。
 
+- **写入可信与撤销安全（0.13.0，2026-12-30）**：AI 建议 `makeResult` 记录条目指纹 `fp`（复用 `audit-report.js` 的 `fingerprintEntries`），
+  `applyAI` 前校验 `aiStaleInfo()`，条目变更/删除/切书后卡片标「条目已变更」、应用按钮禁用并提示重新生成；
+  切书时 `loadEntries` 清理 `S.ai` 旧结果、`S.lastRecom`、`S.selRes`，切走再切回不会复活。
+  `applyrecom` / `selrep` / `selins` 同样校验 `fp`。`undo()` 改为与 `actQueue` 串行，且快照 `s.book !== S.book` 时
+  走 `confirmInline`「切回并撤销」，取消不弹栈、不切书；成功后才 `S.undo.pop()`。冒烟覆盖跨书撤销取消/确认与 AI 建议失效，
+  `ui-contract` 增加静态守卫；测试总数 148。
+
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

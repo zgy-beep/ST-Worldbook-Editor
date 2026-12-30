@@ -16,6 +16,7 @@ import {
   auditStaleness,
   countSeverities,
   describeSources,
+  fingerprintEntries,
   mergeAuditReports,
   normalizeAuditReport,
   parseAuditMarkdown,
@@ -222,7 +223,7 @@ export function initializeEditor(runtime) {
     } catch (err) {
       logSet.warn('扩展设置保存失败', { error: errMeta(err) });
       toast.error('设置保存失败：' + (err.message || err));
-      return false;
+      return !result.fp || result.fp !== entryFingerprint(entry);
     }
   };
   if (CFG.sort) S.sort = CFG.sort;
@@ -476,6 +477,16 @@ export function initializeEditor(runtime) {
       S.audit.lastFix = null;
       S.audit.status = '审查结果已失效：切换了世界书，请重新审查';
     }
+    // 0.13.0：AI 建议 / 位置推荐 / 选区改写与来源书 + 条目指纹绑定，切书即清理旧结果，
+    // 防止切走再切回时旧建议重新变成可应用状态
+    if (S.ai.book && S.ai.book !== S.book) {
+      S.ai.results = [];
+      S.ai.failed = [];
+      S.ai.book = null;
+      S.ai.status = '已切换世界书，旧建议已失效，请重新生成';
+    }
+    if (S.lastRecom && S.lastRecom.book !== S.book) S.lastRecom = null;
+    if (S.selRes && S.selRes.book !== S.book) S.selRes = null;
     keep ? [...S.checked].forEach(u => S.entries.some(e => String(e.uid) === String(u)) || S.checked.delete(u)) : S.checked.clear();
     if (S.book && CFG.lastBook !== S.book) { CFG.lastBook = S.book; saveCfg(); }
     if (!cur()) S.sel = S.entries[0]?.uid ?? null;
@@ -483,6 +494,7 @@ export function initializeEditor(runtime) {
     refreshTool();
     renderAudit();
     refreshAIMeta();
+    renderAI();
   }
   function act(msg, fn) {
     // 串行化写操作，避免撤销栈与 loadEntries 交错导致快照错配
@@ -502,26 +514,36 @@ export function initializeEditor(runtime) {
     return job;
   }
   async function undo() {
-    const s = S.undo.pop();
-    if (!s) return toast.warning('没有可撤销的操作');
-    try {
-      const th = getTH();
-      const targetEntries = JSON.parse(s.j);
-      if (typeof th.replaceWorldbook === 'function') await th.replaceWorldbook(s.book, targetEntries);
-      else if (typeof th.replaceLorebookEntries === 'function') await th.replaceLorebookEntries(s.book, targetEntries);
-      else {
-        const now = await apiGetEntries(s.book);
-        const nowUids = new Set(now.map(e => String(e.uid)));
-        const targetUids = new Set(targetEntries.map(e => String(e.uid)));
-        const toDelete = now.filter(e => !targetUids.has(String(e.uid))).map(e => e.uid);
-        if (toDelete.length) await apiDeleteEntries(s.book, toDelete);
-        const toUpdate = targetEntries.filter(e => nowUids.has(String(e.uid)));
-        if (toUpdate.length) await apiSetEntries(s.book, toUpdate);
-        const toCreate = targetEntries.filter(e => !nowUids.has(String(e.uid))).map(({ uid, ...r }) => r);
-        if (toCreate.length) await apiCreateEntries(s.book, toCreate);
+    // 与其它写操作共用队列，避免撤销快照与并发写入交错
+    const job = actQueue.then(async () => {
+      const s = S.undo[S.undo.length - 1];
+      if (!s) return toast.warning('没有可撤销的操作');
+      if (s.book !== S.book) {
+        const ok = await confirmInline(`撤销将切回世界书《${s.book || '未选择'}》并恢复快照，当前书《${S.book || '未选择'}》未保存的修改会丢失。是否继续？`, { confirmText: '切回并撤销' });
+        if (!ok) return;
       }
-      S.book = s.book; await loadEntries(); toast.success('已撤销');
-    } catch (err) { log.error('撤销失败', { error: errMeta(err) }); toast.error('撤销失败：' + (err.message || err)); }
+      try {
+        const th = getTH();
+        const targetEntries = JSON.parse(s.j);
+        if (typeof th.replaceWorldbook === 'function') await th.replaceWorldbook(s.book, targetEntries);
+        else if (typeof th.replaceLorebookEntries === 'function') await th.replaceLorebookEntries(s.book, targetEntries);
+        else {
+          const now = await apiGetEntries(s.book);
+          const nowUids = new Set(now.map(e => String(e.uid)));
+          const targetUids = new Set(targetEntries.map(e => String(e.uid)));
+          const toDelete = now.filter(e => !targetUids.has(String(e.uid))).map(e => e.uid);
+          if (toDelete.length) await apiDeleteEntries(s.book, toDelete);
+          const toUpdate = targetEntries.filter(e => nowUids.has(String(e.uid)));
+          if (toUpdate.length) await apiSetEntries(s.book, toUpdate);
+          const toCreate = targetEntries.filter(e => !nowUids.has(String(e.uid))).map(({ uid, ...r }) => r);
+          if (toCreate.length) await apiCreateEntries(s.book, toCreate);
+        }
+        S.undo.pop();
+        S.book = s.book; await loadEntries(); setDirty(false); toast.success('已撤销');
+      } catch (err) { log.error('撤销失败', { error: errMeta(err) }); toast.error('撤销失败：' + (err.message || err)); }
+    });
+    actQueue = job.catch(() => {});
+    return job;
   }
   async function batch(c, msg) {
     const t = picked();
@@ -883,14 +905,42 @@ ${GUIDE}
     return out;
   }
   /** 把一条 AI 返回的条目映射成结果对象（G09：带字段级采纳状态）。 */
+  const entryFingerprint = entry => {
+    if (!entry || entry.uid === undefined || entry.uid === null) return '';
+    return fingerprintEntries([entry])[String(entry.uid)] || '';
+  };
+  /** 单条 AI 建议是否已过期：来源书切换、条目被删或标题/关键词/正文/启用状态变化。 */
+  function resultStale(result) {
+    if (S.ai.book && S.ai.book !== S.book) return true;
+    if (result.uid === undefined || result.uid === null) return false;
+    const entry = S.entries.find(item => String(item.uid) === String(result.uid));
+    if (!entry) return true;
+    return false;
+  }
+  function aiStaleInfo() {
+    const a = S.ai;
+    if (!a.results.length) return { stale: false, reason: '', uids: [] };
+    if (a.book && a.book !== S.book) return { stale: true, reason: `建议来自《${a.book}》，当前是《${S.book || '未选择'}》`, uids: [] };
+    const staleResults = a.results.filter(result => result.ok && resultStale(result));
+    if (!staleResults.length) return { stale: false, reason: '', uids: [] };
+    const uids = [...new Set(staleResults
+      .filter(result => result.uid !== undefined && result.uid !== null)
+      .map(result => String(result.uid)))];
+    const names = uids.map(uid => {
+      const entry = S.entries.find(item => String(item.uid) === uid);
+      return entry ? (A.name(entry) || `UID ${uid}`) : `UID ${uid}`;
+    });
+    return { stale: true, reason: names.length ? `条目已变更或不存在：${names.join('、')}` : '条目已变更', uids };
+  }
   function makeResult(entry, changed) {
-    return { uid: entry.uid, ok: true, ch: changed, accept: { name: true, keys: true, content: true } };
+    return { uid: entry.uid, ok: true, ch: changed, fp: entryFingerprint(entry), accept: { name: true, keys: true, content: true } };
   }
   /** 重新计算「应用所选」按钮上的条数 / 字段数。 */
   function syncApplyCount() {
     const ok = S.ai.results.filter(result => result.ok);
     const fields = ok.reduce((sum, result) => sum + Object.keys(result.accept || {}).filter(key => result.accept[key] && result.ch && result.ch[key] !== undefined).length, 0);
-    $('[data-a=aiapply]', root).text(`应用所选（${ok.length} 项 / ${fields} 字段）`);
+    const btn = $('[data-a=aiapply]', root);
+    if (btn.length) btn.text(`应用所选（${ok.length} 项 / ${fields} 字段）`).prop('disabled', aiStaleInfo().stale);
   }
   async function runAI() {
     const a = S.ai, f = Object.keys(a.f).filter(k => a.f[k]), mkNew = a.scope === 'new';
@@ -994,7 +1044,16 @@ ${GUIDE}
     a.busy = false; renderAI();
   }
   async function applyAI() {
-    if (S.ai.book && S.ai.book !== S.book) return toast.warning('当前世界书已切换，无法应用此前生成的建议');
+    if (S.ai.book && S.ai.book !== S.book) {
+      renderAI();
+      return toast.warning('当前世界书已切换，无法应用此前生成的建议');
+    }
+    const stale = aiStaleInfo();
+    if (stale.stale) {
+      renderAI();
+      return toast.error('AI 建议已失效，不能应用：' + stale.reason);
+    }
+    if (S.dirty && !guard()) return;
     const ok = S.ai.results.filter(r => r.ok);
     if (!ok.length) return toast.warning('没有选中任何建议');
     const pick = (r, key) => (r.accept ? r.accept[key] !== false : true);
@@ -1016,7 +1075,7 @@ ${GUIDE}
       if (adds.length) await apiCreateEntries(S.book, adds);
     });
     logAI.info('AI 建议已应用', { edits: edits.length, adds: adds.length, fields, scope: S.ai.scope });
-    S.ai.results = []; S.ai.failed = []; S.ai.status = ''; renderAI();
+    S.ai.results = []; S.ai.failed = []; S.ai.status = ''; S.ai.book = null; renderAI();
   }
   function diff(a, b) {
     a = String(a ?? ''); b = String(b ?? '');
@@ -1041,6 +1100,7 @@ ${GUIDE}
     const sameBook = group === 'audit'
       ? (S.audit.report?.meta?.book === S.book)
       : (!S.ai.book || S.ai.book === S.book);
+    const stale = group === 'ai' && r.uid != null && resultStale(r);
     const e = sameBook && r.uid != null ? S.entries.find(x => String(x.uid) === String(r.uid)) : null, d = r.ch || r.data;
     const acc = r.accept || (r.accept = { name: true, keys: true, content: true });
     const fieldBox = (field, label, inner) => `<div class="wbe-ff"><label class="wbe-ln wbe-ffhead"><input type="checkbox" class="nvui-checkbox aokf" data-i="${i}" data-g="${group}" data-f="${field}" ${acc[field] !== false ? 'checked' : ''}> 采纳「${label}」</label>${inner}</div>`;
@@ -1050,23 +1110,29 @@ ${GUIDE}
       if (d.keys) body += fieldBox('keys', '关键词', `<div class="wbe-ln">关键词：<s>${esc(A.keys(e).join(', '))}</s> → <b>${esc(norm.keys(d.keys).join(', '))}</b></div>`);
       if (d.content != null) body += fieldBox('content', '内容', `<div class="wbe-diff">${diff(e.content || '', d.content)}</div>`);
     } else body = `<div class="wbe-ln">关键词：${esc(norm.keys(d.keys).join(', ') || '—')}</div><div class="wbe-diff">${esc(d.content)}</div>`;
-    return `<div class="wbe-card"><label class="wbe-ahd"><input type="checkbox" class="aok" data-i="${i}" data-g="${group}" ${r.ok ? 'checked' : ''}><span class="nvui-badge ${e ? 'is-warn' : 'is-success'}">${e ? '修改' : '新增'}</span><b>${esc(e ? A.name(e) : d.name)}</b></label>` +
+    return `<div class="wbe-card"><label class="wbe-ahd"><input type="checkbox" class="aok" data-i="${i}" data-g="${group}" ${r.ok ? 'checked' : ''}><span class="nvui-badge ${e ? 'is-warn' : 'is-success'}">${e ? '修改' : '新增'}</span>${stale ? '<span class="nvui-badge is-danger">条目已变更</span>' : ''}<b>${esc(e ? A.name(e) : d.name)}</b></label>` +
       (e ? '<div class="nvui-hint">可逐字段勾选要采纳的改动</div>' : '') +
       `<details open><summary>查看改动</summary>${body}</details></div>`;
   }
   function renderAI() {
+    if (!root) return;
     const a = S.ai, rs = a.results, out = $('#wbe-ai-out', root);
     if (!out.length) return;
+    const stale = aiStaleInfo();
     const ok = rs.filter(r => r.ok);
     const fields = ok.reduce((sum, r) => sum + (r.ch ? ['name', 'keys', 'content'].filter(key => r.ch[key] !== undefined && (!r.accept || r.accept[key] !== false)).length : 0), 0);
     const failedBar = a.failed.length && !a.busy
       ? `<div class="nvui-alert is-warn"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>有 ${a.failed.length} 个批次失败：${esc(a.failed.map(item => item.error || '未知错误').join('；').slice(0, 180))}</span><button type="button" class="nvui-btn is-sm is-secondary" data-a="aicretry">重试失败批次</button></div>`
       : '';
+    const staleBar = stale.stale && rs.length && !a.busy
+      ? `<div class="nvui-alert is-danger"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>AI 建议已失效：${esc(stale.reason)}。失效建议不能应用，请重新生成。</span><button type="button" class="nvui-btn is-sm is-secondary" data-a="aigo">重新生成</button></div>`
+      : '';
     out.html(
       `<div class="wbe-bar">${a.busy ? `<button type="button" class="nvui-btn is-ghost" data-a="aistop">取消</button><span class="nvui-spinner" aria-hidden="true"></span>` : `<button type="button" class="nvui-btn is-primary" data-a="aigo">${ico('fa-wand-magic-sparkles')}生成修改建议</button>`}<span class="nvui-hint">${esc(a.status)}</span></div>` +
       failedBar +
+      staleBar +
       (rs.length && !a.busy
-        ? `<div class="wbe-bar"><button type="button" class="nvui-btn is-primary" data-a="aiapply">应用所选（${ok.length} 项 / ${fields} 字段）</button><button type="button" class="nvui-btn is-ghost" data-a="aiall">全选 / 取消</button><span class="nvui-hint">应用前自动存快照，可用列表工具栏「撤销」回退</span></div>${rs.map(card).join('')}`
+        ? `<div class="wbe-bar"><button type="button" class="nvui-btn is-primary" data-a="aiapply"${stale.stale ? ' disabled' : ''}>应用所选（${ok.length} 项 / ${fields} 字段）</button><button type="button" class="nvui-btn is-ghost" data-a="aiall">全选 / 取消</button><span class="nvui-hint">应用前自动存快照，可用列表工具栏「撤销」回退</span></div>${rs.map(card).join('')}`
         : ''));
   }
   function aiSync(el) {
@@ -1083,7 +1149,7 @@ ${GUIDE}
     if (el.classList.contains('aok')) {
       const r = list[+el.dataset.i]; if (!r) return;
       r.ok = el.checked;
-      if (group === 'audit') syncAuditApplyCount(); else syncApplyCount();
+      if (group === 'audit') syncAuditApplyCount(); else renderAI();
       return;
     }
     if (group === 'audit') return;
@@ -2091,6 +2157,7 @@ ${GUIDE}
       applyAIScope(S.checked.size && S.ai.scope === 'cur' ? 'sel' : !S.checked.size && S.ai.scope === 'sel' ? 'cur' : S.ai.scope);
       $('[name=scope]', root).val(S.ai.scope);
       refreshAIMeta();
+      renderAI();
       // 审查状态与报告现在跟着 AI 页的「查冲突」模式走，切回该模式时补齐渲染。
       if (S.ai.mode === 'audit') renderAudit();
     }
@@ -3111,7 +3178,7 @@ ${GUIDE}
         if (token !== formToken()) return toast.warning('已切换条目，位置推荐已丢弃');
         const res = Array.isArray(r) ? r[0] : r;
         if (res && res.pos) {
-          S.lastRecom = { ...res, book: S.book, uid: S.sel };
+          S.lastRecom = { ...res, book: S.book, uid: S.sel, fp: entryFingerprint(cur()) };
           out.html(`<div class="wbe-card wbe-card-accent wbe-mt-1">
             <div class="wbe-ln"><b>推荐位置：</b><span class="nvui-badge is-accent">${esc(POS[res.pos] || res.pos)}</span> · 深度：<b>${esc(res.depth ?? 0)}</b> · 顺序：<b>#${esc(res.order ?? 100)}</b></div>
             <div class="nvui-hint wbe-my-1">${esc(res.reason || '根据内容特征智能推荐')}</div>
@@ -3125,6 +3192,12 @@ ${GUIDE}
     applyrecom() {
       const r = S.lastRecom; if (!r) return;
       if (r.book !== S.book || String(r.uid) !== String(S.sel)) return toast.warning('已切换条目，推荐属于其它条目，不能采纳');
+      const entry = cur();
+      if (!entry || !r.fp || r.fp !== entryFingerprint(entry)) {
+        S.lastRecom = null;
+        $('#wbe-recomout', root).html('');
+        return toast.warning('条目已变更，推荐已失效，请重新分析');
+      }
       if (r.pos) $('[name=pos]', root).val(r.pos);
       if (r.depth != null) $('[name=depth]', root).val(r.depth);
       if (r.order != null) $('[name=order]', root).val(r.order);
@@ -3132,7 +3205,7 @@ ${GUIDE}
       $('#wbe-recomout', root).html('');
       toast.success('已采纳推荐位置与顺序');
     },
-    droprecom() { $('#wbe-recomout', root).html(''); },
+    droprecom() { S.lastRecom = null; $('#wbe-recomout', root).html(''); },
     async aiconflict(el) {
       if (!S.entries.length) return toast.warning('世界书没有条目');
       const srcBook = S.book, checkedCount = S.checked.size, baseline = Math.min(S.entries.length, 150);
@@ -3211,13 +3284,25 @@ ${GUIDE}
           ? `【条目全文（仅供参考，不要输出）】\n${ta.value.slice(0, 4000)}\n\n【需要处理的文字】\n${text}`
           : `【需要处理的全文】\n${text}`);
         const r = await askTextSegmented(SEL_SYS, buildSelUser, src);
-        S.selRes = { book: S.book, a, b, has, text: String(r).replace(/^```\w*\n?|\n?```$/g, '').trim(), uid: S.sel };
+        S.selRes = { book: S.book, a, b, has, text: String(r).replace(/^```\w*\n?|\n?```$/g, '').trim(), uid: S.sel, fp: entryFingerprint(cur()) };
         out.html(`<div class="wbe-card"><div class="wbe-diff">${diff(src, S.selRes.text)}</div><div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="selrep">替换${has ? '选区' : '全文'}</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="selins">追加到后面</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="seldrop">放弃</button></div></div>`);
       } catch (err) { out.html(''); toast.error('AI 调用失败：' + (err.message || err)); }
     },
-    selrep() { const r = S.selRes, ta = $('[name=content]', root)[0]; if (!r || !ta || r.book !== S.book || String(r.uid) !== String(S.sel)) return; ta.value = r.has ? ta.value.slice(0, r.a) + r.text + ta.value.slice(r.b) : r.text; setDirty(true); updTok(); $('#wbe-selout', root).html(''); },
-    selins() { const r = S.selRes, ta = $('[name=content]', root)[0]; if (!r || !ta || r.book !== S.book || String(r.uid) !== String(S.sel)) return; ta.value = r.has ? ta.value.slice(0, r.b) + r.text + ta.value.slice(r.b) : ta.value + '\n' + r.text; setDirty(true); updTok(); $('#wbe-selout', root).html(''); },
-    seldrop() { $('#wbe-selout', root).html(''); },
+    selrep() {
+      const r = S.selRes, ta = $('[name=content]', root)[0];
+      if (!r || !ta || r.book !== S.book || String(r.uid) !== String(S.sel)) return;
+      if (!r.fp || r.fp !== entryFingerprint(cur())) { S.selRes = null; $('#wbe-selout', root).html(''); return toast.warning('条目已变更，改写结果已失效，请重新生成'); }
+      ta.value = r.has ? ta.value.slice(0, r.a) + r.text + ta.value.slice(r.b) : r.text;
+      S.selRes = null; setDirty(true); updTok(); $('#wbe-selout', root).html('');
+    },
+    selins() {
+      const r = S.selRes, ta = $('[name=content]', root)[0];
+      if (!r || !ta || r.book !== S.book || String(r.uid) !== String(S.sel)) return;
+      if (!r.fp || r.fp !== entryFingerprint(cur())) { S.selRes = null; $('#wbe-selout', root).html(''); return toast.warning('条目已变更，改写结果已失效，请重新生成'); }
+      ta.value = r.has ? ta.value.slice(0, r.b) + r.text + ta.value.slice(r.b) : ta.value + '\n' + r.text;
+      S.selRes = null; setDirty(true); updTok(); $('#wbe-selout', root).html('');
+    },
+    seldrop() { S.selRes = null; $('#wbe-selout', root).html(''); },
     aigo: runAI,
     aistop() { S.ai.cancel = true; try { getTH().stopAllGeneration?.(); } catch { /* 忽略 */ } },
     aiapply: applyAI,
