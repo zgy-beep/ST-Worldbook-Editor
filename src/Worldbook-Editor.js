@@ -242,13 +242,30 @@ export function initializeEditor(runtime) {
   let capKey = null, capClick = null, beforeUnloadHandler = null;
   let qTimer = null, dragCleanup = null, loadSeq = 0, actQueue = Promise.resolve();
   let auditRestored = false;
+  /** 0.29.0：宿主没有保存接口时只提示一次，避免每次输入都弹 toast。仅内存，不写设置。 */
+  let persistWarned = false;
   const CFG = runtime.getSettings();
   // 「设置 → 诊断日志 → 详细日志」开关：debug 打开才记录请求元信息等细节
   log.setLevel(CFG.debug ? 'debug' : 'info');
+  /** 0.29.0：把最近一次保存结果同步到破限页的保存状态行（宿主去抖，不承诺已落盘）。 */
+  const markSaved = ok => {
+    if (!root) return;
+    const msg = $('#wbe-jbsavemsg', root);
+    if (!msg.length) return;
+    msg.text(ok ? '已提交保存（宿主去抖）' : '仅保存在内存（宿主没有保存接口）')
+      .toggleClass('is-warn', !ok);
+  };
   const saveCfg = () => {
     try {
-      // G02：宿主是否真的提供保存接口，UI 要如实反馈（false = 仅保存在内存）
-      return runtime.saveSettings() !== false;
+      // G02 / 0.29.0：宿主是否真的提供保存接口，UI 要如实反馈（false = 仅保存在内存）
+      const ok = runtime.saveSettings() !== false;
+      markSaved(ok);
+      if (!ok && !persistWarned) {
+        persistWarned = true;
+        logSet.warn('设置仅保存在内存：宿主没有提供保存接口');
+        toast.warning('宿主没有提供保存接口：当前设置仅保存在内存，刷新或关闭酒馆后会丢失');
+      }
+      return ok;
     } catch (err) {
       logSet.warn('扩展设置保存失败', { error: errMeta(err) });
       toast.error('设置保存失败：' + (err.message || err));
@@ -1465,7 +1482,7 @@ ${GUIDE}
       if (n === 's_model' || n === 's_apiurl') refreshAIMeta();
     }
     const persisted = saveCfg();
-    $('#wbe-setmsg', root).text(persisted ? '已保存' : '仅保存在内存（宿主没有保存接口）');
+    $('#wbe-setmsg', root).text(persisted ? '已提交保存（宿主去抖）' : '仅保存在内存（宿主没有保存接口）');
   }
   function toolHTML() {
     const t = S.tool;
@@ -3648,6 +3665,7 @@ ${GUIDE}
           <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbbundleexport" title="导出全部自定义预设与命名配置（不含 id 与密钥）">${ico('fa-file-export')}导出打包 JSON</button>
         </div>
         <p class="nvui-hint" id="wbe-jbhint">套用会替换两个区域的现有内容，之后仍可自由编辑。</p>
+        <p class="nvui-hint" id="wbe-jbsavemsg">设置自动保存（宿主去抖）</p>
         <div id="wbe-jbpreset-panel"></div>
         <div class="wbe-card wbe-card-info wbe-jb-edit-only">
           <div class="wbe-ln"><b>自定义预设顺序</b><span class="nvui-hint">拖拽调整顺序（也可用上方上移 / 下移）</span></div>

@@ -392,6 +392,12 @@ npm run test:browser
   修改第 1 条前置后用已有预设名保存 → 更新面板展示两块差异与「第 1 条 … → 改写为 …」，取消不改预设；命名配置保存摘要含启用开关，新建临时配置后同名再保存提示无变化；
   关闭启用开关后同名保存 → 更新面板列出「启用开关：开启 → 关闭」与两区差异，取消不改配置；恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
   **实机验收坑**：`jbSnippet` 只截取 26 字，追加在长内容末尾的标记不会出现在差异行里，断言改写行只看「改写为 / 第 1 条」；验收脚本要在 `finally` 里也恢复设置，避免中途断言失败留下临时配置。
+- **保存结果全局反馈与「仅保存在内存」提示（0.29.0，2026-12-30）**：模块闭包加 `let persistWarned = false;` 与 `markSaved(ok)`（更新破限页 `#wbe-jbsavemsg` 文案与 `is-warn`）；
+  `saveCfg()` 统一 `const ok = runtime.saveSettings() !== false; markSaved(ok);`，`!ok && !persistWarned` 时置标记、写 `logSet.warn` 并 `toast.warning('宿主没有提供保存接口：当前设置仅保存在内存，刷新或关闭酒馆后会丢失')`；
+  `jbHTML()` 在 `#wbe-jbhint` 下新增 `<p class="nvui-hint" id="wbe-jbsavemsg">设置自动保存（宿主去抖）</p>`；设置页 `cfgSync` 文案同步为「已提交保存（宿主去抖）」/「仅保存在内存（宿主没有保存接口）」。
+  测试：`ui-contract` 0.29.0 守卫（`persistWarned`、`markSaved` / `saveCfg` 函数体、`#wbe-jbsavemsg` 初始文案、`cfgSync` 文案）、冒烟覆盖正常宿主保存后状态行、模拟无保存接口（覆盖 `SillyTavern.getContext` 去掉 `saveSettingsDebounced` / `saveSettings`）后状态行转警示、首次吐司一次且二次不重复、内存值仍更新、恢复接口后清理保存恢复「已提交保存」；测试总数 200。
+  变异验证 7 项全部捕获（markSaved 不区分成功失败、不切警示色、saveCfg 不更新状态、不弹提示、每次都弹提示、设置页文案回退、破限页缺少状态行）。
+  **冒烟坑**：`toast` 走 NVUI 吐司（`.nvui-toast` DOM），不是 fixture 的 `window.notices` / toastr，断言要查 `.nvui-toast` 文本。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

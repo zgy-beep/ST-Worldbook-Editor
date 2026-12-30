@@ -705,6 +705,26 @@ test('0.28.0 preset and profile save/update panels show summary and diffs',()=>{
   assert.match(profileBody,/jbDiffBlockHTML\('前置区（任务之前）', oldPre, nextPre\)/);
 });
 
+test('0.29.0 save status is surfaced globally with memory-only fallback',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  assert.match(editor,/let persistWarned = false;/);
+  const markBody=editor.match(/const markSaved = ok => \{[\s\S]*?\n  \};/)?.[0] || '';
+  assert.match(markBody,/已提交保存（宿主去抖）/);
+  assert.match(markBody,/仅保存在内存（宿主没有保存接口）/);
+  assert.match(markBody,/toggleClass\('is-warn', !ok\)/);
+  const saveBody=editor.match(/const saveCfg = \(\) => \{[\s\S]*?\n  \};/)?.[0] || '';
+  assert.match(saveBody,/const ok = runtime\.saveSettings\(\) !== false;/);
+  assert.match(saveBody,/markSaved\(ok\)/);
+  assert.match(saveBody,/if \(!ok && !persistWarned\)/);
+  assert.match(saveBody,/persistWarned = true;/);
+  assert.match(saveBody,/toast\.warning\(/);
+  assert.ok(editor.includes('id="wbe-jbsavemsg"'));
+  assert.ok(editor.includes('设置自动保存（宿主去抖）'));
+  const cfgBody=editor.match(/function cfgSync\(el\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(cfgBody,/已提交保存（宿主去抖）/);
+  assert.match(cfgBody,/仅保存在内存（宿主没有保存接口）/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

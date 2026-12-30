@@ -2558,6 +2558,52 @@ try {
   await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
     && settings.st_worldbook_editor.jbPost.length === 0);
 
+  // 0.29.0：保存结果反馈（正常宿主 / 宿主无保存接口）
+  assert.equal(await page.locator('#wbe-jbsavemsg').textContent(), '已提交保存（宿主去抖）');
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 1);
+  assert.equal(await page.locator('#wbe-jbsavemsg').textContent(), '已提交保存（宿主去抖）');
+  assert.equal(await page.locator('#wbe-jbsavemsg').evaluate(el => el.classList.contains('is-warn')), false);
+  // 模拟宿主没有保存接口：下一次保存应提示仅保存在内存，且只 toast 一次
+  await page.evaluate(() => {
+    window.__wbeOrigGetContext = SillyTavern.getContext;
+    SillyTavern.getContext = () => {
+      const c = window.__wbeOrigGetContext();
+      delete c.saveSettingsDebounced;
+      delete c.saveSettings;
+      return c;
+    };
+  });
+  await page.locator('#wbe-jbpre .wbe-jbtext[data-i="0"]').fill('内存内容一');
+  await page.waitForFunction(() => document.querySelector('#wbe-jbsavemsg')?.classList.contains('is-warn'));
+  await page.waitForFunction(() => [...document.querySelectorAll('.nvui-toast')]
+    .some(n => (n.textContent || '').includes('仅保存在内存')));
+  const memSave = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbsavemsg')?.textContent || '',
+    toasts: [...document.querySelectorAll('.nvui-toast')].filter(n => (n.textContent || '').includes('仅保存在内存')).length,
+    content: settings.st_worldbook_editor.jbPre[0].content,
+  }));
+  assert.equal(memSave.text, '仅保存在内存（宿主没有保存接口）');
+  assert.equal(memSave.toasts, 1, '首次无保存接口应提示一次');
+  assert.equal(memSave.content, '内存内容一', '内存里的设置仍然更新');
+  await page.locator('#wbe-jbpre .wbe-jbtext[data-i="0"]').fill('内存内容二');
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre[0].content === '内存内容二');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.nvui-toast')]
+    .filter(n => (n.textContent || '').includes('仅保存在内存')).length), 1,
+    '同一会话内不重复弹出无保存接口提示');
+  await page.evaluate(() => {
+    SillyTavern.getContext = window.__wbeOrigGetContext;
+    delete window.__wbeOrigGetContext;
+  });
+  // 恢复宿主保存接口后，清理保存应恢复「已提交保存」状态
+  await page.locator('[data-a=jbclear]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
+    && settings.st_worldbook_editor.jbPost.length === 0);
+  assert.equal(await page.locator('#wbe-jbsavemsg').textContent(), '已提交保存（宿主去抖）');
+  assert.equal(await page.locator('#wbe-jbsavemsg').evaluate(el => el.classList.contains('is-warn')), false);
+
   // G12：世界书绑定可视化（fixture 提供角色卡 / 聊天绑定 API）
   const clickTab = async key => {
     const bottom = page.locator(`.nvui-bottom-nav-item[data-key="${key}"]`);
