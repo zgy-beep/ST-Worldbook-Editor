@@ -50,7 +50,11 @@ function run(cmd, cmdArgs = [], options = {}) {
   return (result.stdout || '').trim();
 }
 const git = (cmdArgs, options = {}) => run('git', cmdArgs, options);
-const npm = (cmdArgs, options = {}) => run('npm', cmdArgs, { ...options, shell: process.platform === 'win32' });
+const npm = (cmdArgs, options = {}) => {
+  const cli = process.env.npm_execpath;
+  if (cli && existsSync(cli)) return run(process.execPath, [cli, ...cmdArgs], options);
+  return run(process.platform === 'win32' ? 'npm.cmd' : 'npm', cmdArgs, { ...options, shell: process.platform === 'win32' });
+};
 const gitOut = cmdArgs => git(cmdArgs, { capture: true });
 const gitEnv = { WBE_RELEASE: '1', WBE_AUTO_PUSH: '0' };
 
