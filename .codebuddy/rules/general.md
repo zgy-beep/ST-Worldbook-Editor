@@ -18,7 +18,7 @@ alwaysApply: true
 
 以下动作**必须先在回复里说明影响范围并取得主人明确确认**，不要自作主张：
 
-- `git push`（外部动作）
+- `git push`（已由自动发布流程默认授权，普通推送见 `AGENTS.md`；`--force` / 改历史仍需明确确认）
 - `git reset --hard` / `git checkout --` / `git clean`（丢弃工作区改动）
 - 删除文件或目录
 - 覆盖已有配置文件

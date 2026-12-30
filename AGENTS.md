@@ -48,6 +48,9 @@ src/index.js          生命周期：APP_READY 启动、菜单挂载、清理
 npm test              # 项目测试（扩展自身行为）
 npm run test:kit      # Kit 规范守护（规范 + API 表面 + v2.8.0 功能 + downstream 自检）
 npm run test:browser  # 浏览器端到端冒烟，需额外环境变量（见下）
+npm run release       # 自动发布：递增修订号 → 三套测试 → 提交 → 同步 release → 打 tag → 推送
+npm run release:dry   # 预演发布版本号，不改文件/不提交/不推送
+npm run hooks:install # 安装自动 push 钩子（git config core.hooksPath .githooks）
 ```
 
 `npm run test:kit:glass` 是 Kit 上游的玻璃透明感探针（真实 Chrome，可选，不属必跑门禁）。
@@ -336,7 +339,15 @@ npm run test:browser
 
 - 提交信息用中文，遵循 `feat:` / `fix:` / `test:` / `docs:` / `chore:` 前缀。
 - 提交前跑全量：`npm test` + `npm run test:kit` + `npm run test:browser`。
-- **推送是外部动作，必须主人明确指示后才做。**
+- **自动推送（默认开启）**：`.githooks/post-commit` 在每次提交后自动 `git push origin <当前分支>`；
+  通过 `npm run hooks:install`（`git config core.hooksPath .githooks`）安装。
+  临时关闭用 `WBE_AUTO_PUSH=0 git commit ...`；钩子推送失败只告警、不阻断提交，需手动补推。
+- **自动发布**：`npm run release` 默认把修订号（patch）加 1（`--version x.y.z` / `--bump minor|major` 可覆盖），
+  依次执行三套测试、提交 main、按 allowlist 同步 release 并校验文件树与依赖、打 `v<版本>` 注解标签、
+  推送 main / release / tag。脚本内部提交带 `WBE_RELEASE=1` 跳过钩子，避免半成品提前推送；
+  `--skip-browser` 跳过浏览器冒烟，`--no-push` 只本地提交打标，`--dry-run` 只预演。
+  发布失败且尚未提交时会自动回滚版本文件。
+- 破坏性推送（`--force`、改历史）仍需主人明确确认；普通 `git push` 已由上述流程默认授权。
 - 代理：git 已配置 `http.https://github.com.proxy = http://127.0.0.1:10808`（仅 github.com）。
   环境里注入的 `http_proxy=127.0.0.1:5xxxx` 不影响 git，但 curl 需要显式 `-x`。
 

@@ -7,6 +7,9 @@
     "test": "node --test test/*.test.mjs",
     "test:kit": "node ui-kit/test/test-ui-kit.js && node ui-kit/test/test-api-surface.js && node ui-kit/test/test-v280-features.js && node ui-kit/test/downstream-check.js",
     "test:kit:glass": "node ui-kit/test/st-glass-transparency.js",
-    "test:browser": "node test/browser-smoke.mjs"
+    "test:browser": "node test/browser-smoke.mjs",
+    "release": "node scripts/release.mjs",
+    "release:dry": "node scripts/release.mjs --dry-run",
+    "hooks:install": "git config core.hooksPath .githooks"
   }
 }

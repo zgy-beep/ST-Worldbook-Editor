@@ -1,0 +1,13 @@
+#!/bin/sh
+# 默认在每次提交后自动推送当前分支；发布脚本内部提交时用 WBE_RELEASE=1 跳过，
+# 避免半成品提前推送。临时关闭：WBE_AUTO_PUSH=0 git commit ...
+if [ "${WBE_AUTO_PUSH:-1}" = "0" ] || [ "${WBE_RELEASE:-0}" = "1" ]; then
+  exit 0
+fi
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || exit 0
+[ -n "$branch" ] || exit 0
+git remote get-url origin >/dev/null 2>&1 || exit 0
+if ! git push origin "$branch"; then
+  echo "[wbe-auto-push] 自动推送失败，请手动执行：git push origin $branch" >&2
+fi
+exit 0
