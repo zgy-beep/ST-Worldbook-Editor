@@ -72,3 +72,8 @@ test('simulateTrigger：空输入安全返回', () => {
   assert.deepEqual(simulateTrigger(null, 'x'), { hits: [], skipped: [] });
   assert.deepEqual(simulateTrigger([], ''), { hits: [], skipped: [] });
 });
+
+test('matchKeyword：高危回溯正则与非法正则一律不执行', () => {
+  assert.equal(matchKeyword('/(\\w+\\s?)*$/i', 'a'.repeat(30)), false);
+  assert.equal(matchKeyword('/(a|aa)+$/i', 'a'.repeat(30)), false);
+});

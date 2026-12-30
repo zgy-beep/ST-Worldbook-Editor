@@ -165,7 +165,8 @@ window.entries = [{uid:1,name:'港口',content:'潮汐港是一座繁忙的港�
     strategy:{type:'selective',keys:['填充'+(i+1)],keys_secondary:{logic:'and_any',keys:[]}},
     position:{type:'after_character_definition',depth:0,order:100},probability:100,group:''}))];
 window.TavernHelper = {
-  getWorldbookNames: () => ['验收世界书'], getWorldbook: async()=>structuredClone(entries),
+  getWorldbookNames: () => ['验收世界书', '验收世界书二'],
+  getWorldbook: async book => structuredClone(book === '验收世界书二' ? entries.slice(0, 2) : entries),
   updateWorldbookWith: async(book, fn) => { entries=await fn(structuredClone(entries));return entries; },
   createWorldbookEntries: async(book, list) => {entries.push(...list.map((e,i)=>({...e,uid:10+i})));return entries;},
   deleteWorldbookEntries: async(book, fn) => {entries=entries.filter(e=>!fn(e));return {worldbook:entries};},
@@ -373,6 +374,13 @@ try {
   assert.ok(await page.evaluate(()=>calls[1].ordered_prompts.some(p=>p.content.includes('理解并接受'))));
   assert.ok(await page.evaluate(()=>calls[1].ordered_prompts.some(p=>p.content.includes('结尾重申'))));
   assert.ok(await page.locator('.wbe-card').count());
+  // 日志隐私：非法 JSON 的错误消息原本带「原文：…」，进日志前必须剥离
+  const invalidLog = await page.evaluate(() => {
+    const entry = (window.__wbeLog?.getEntries?.() || []).find(e => e.message === 'AI 返回非法 JSON，按契约重试一次');
+    return entry ? JSON.stringify(entry.detail) : '';
+  });
+  assert.ok(invalidLog, '非法 JSON 重试应写日志');
+  assert.equal(/原文：|这里是格式错误的说明文字/.test(invalidLog), false, '错误日志不得携带模型原文');
 
   // 0.12.1：模型拒答必须被识别成「拒绝」并自动加固重试，不得报成「非法 JSON」
   await page.evaluate(() => { calls.length = 0; window.refuseOnce = 1; window.notices.length = 0; replyKind = 'batch'; });
@@ -579,6 +587,29 @@ try {
   const multiDirections = await page.evaluate(() => [...document.querySelectorAll('#wbe-audit-report .wbe-audit-fixbox [data-a=auditfixdir]')]
     .map(button => button.getAttribute('data-d')).sort());
   assert.deepEqual(multiDirections, ['custom', 'rewrite'], '多选修复不应提供保留 A/B（语义只对单一冲突成立）');
+
+  // 切书失效：审查报告与来源世界书绑定，切换后必须标记失效并禁止修复
+  await page.locator('#wbe-tab-entries').click();
+  await page.selectOption('#wbe-book', '验收世界书二');
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length === 2);
+  await page.locator('#wbe-tab-ai').click();
+  await page.locator('#wbe-ai-audit').waitFor();
+  const switched = await page.evaluate(() => ({
+    status: document.querySelector('#wbe-audit-status')?.textContent || '',
+    alert: /审查结果已失效/.test(document.querySelector('#wbe-audit-report')?.textContent || ''),
+    fixButtons: document.querySelectorAll('#wbe-audit-report [data-a=auditfix]').length,
+    applyButtons: document.querySelectorAll('[data-a=auditapply]').length,
+  }));
+  assert.match(switched.status, /切换了世界书/, '切书后审查状态应明确说明失效原因');
+  assert.equal(switched.alert, true, '切书后旧报告必须标记失效');
+  assert.equal(switched.fixButtons, 0, '失效报告不得保留「AI 修复此项」');
+  assert.equal(switched.applyButtons, 0, '失效报告不得保留应用修复按钮');
+  await page.locator('#wbe-tab-entries').click();
+  await page.selectOption('#wbe-book', '验收世界书');
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length > 2);
+  await page.locator('#wbe-tab-ai').click();
+  await page.locator('#wbe-ai-audit').waitFor();
+
   await page.locator('[data-a=auditclear]').click();
   await page.locator('#wbe-acc-audit .nvui-acc-head').click();
   // 模式切回「改条目」并回到工具页：后续用例依赖编辑区与触发测试面板可见
@@ -891,6 +922,8 @@ try {
   assert.match(await page.locator('[data-a=aiapply]').textContent(), /2 字段/, '标题+正文应识别为 2 个可采纳字段');
   await page.locator('.aokf[data-f=name]').first().uncheck();
   assert.match(await page.locator('[data-a=aiapply]').textContent(), /1 字段/);
+  const beforeAiApply = await page.evaluate(() => JSON.stringify(entries));
+  assert.equal(await page.evaluate(() => JSON.stringify(entries)), beforeAiApply, 'AI 生成结果确认前不得写入世界书');
   await page.locator('[data-a=aiapply]').click();
   await page.waitForFunction(() => entries[0].content.includes('AI 改写'));
   const fieldsApplied = await page.evaluate(() => ({ name: entries[0].name, content: entries[0].content }));
@@ -1247,6 +1280,32 @@ try {
   await page.waitForFunction(() => settings.st_worldbook_editor.style === '导入文风');
   await page.waitForFunction(() => /已导入/.test(document.querySelector('#wbe-cfgmsg')?.textContent || ''));
   assert.equal(await page.evaluate(() => settings.st_worldbook_editor.key), '', '配置备份不得带入 API Key');
+
+  // 0.12.9 回归：导入 / JSON 视图写入的恶意字段必须转义后再入 DOM
+  await clickTab('entries');
+  // 移动端列表需先点进条目才显示编辑栏
+  await page.locator('#wbe-items .wbe-row').first().click();
+  await page.locator('#wbe-ebar [data-a=view][data-v=json]').click();
+  const maliciousJson = await page.evaluate(() => {
+    const copy = structuredClone(entries[0]);
+    copy.position.order = '" onmouseover="window.__xss=1';
+    copy.position.role = '<img src=x onerror="window.__xss=1">';
+    copy.probability = 50;
+    return JSON.stringify(copy);
+  });
+  await page.locator('[name=json]').fill(maliciousJson);
+  await page.locator('[data-a=applyjson]').click();
+  // 切回「编辑」视图，让 advancedInfo / order / prob 真正进入 DOM 渲染路径
+  await page.locator('#wbe-ebar [data-a=view][data-v=edit]').click();
+  await page.waitForFunction(() => document.querySelector('#wbe-ebody')?.textContent.includes('<img src=x onerror='));
+  const xssCheck = await page.evaluate(() => ({
+    imgs: document.querySelectorAll('#wbe-ebody img').length,
+    triggered: window.__xss,
+    warn: document.querySelector('#wbe-items .wbe-meta-warn')?.textContent || '',
+  }));
+  assert.equal(xssCheck.imgs, 0, '恶意 position.role 不得生成 img 节点');
+  assert.equal(xssCheck.triggered, undefined, '恶意字段不得执行脚本');
+  assert.equal(xssCheck.warn, '50%', '概率角标仍应正常显示');
 
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');

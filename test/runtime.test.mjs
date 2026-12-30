@@ -165,3 +165,30 @@ test('getCharacterContext 在无角色卡 / 无 context 时返回 null',async()=
   assert.equal(named.hasCard,false);
   assert.equal(named.description,'');
 });
+
+test('异步保存未确认前保留旧备份，resolve 后删除；reject 则保留', async () => {
+  let resolveSave = null, rejectSave = null;
+  const values = new Map([['wbe_settings_v1', JSON.stringify({ style: '旧文风', key: 'old-key' })]]);
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key),
+  } });
+  globalThis.SillyTavern = { getContext: () => ({
+    extensionSettings: {},
+    saveSettingsDebounced: () => new Promise((resolve, reject) => { resolveSave = resolve; rejectSave = reject; }),
+  }) };
+  const module = await import(`../src/runtime.js?case=${moduleId++}`);
+  const cfg = module.createRuntime().getSettings();
+  assert.equal(cfg.style, '旧文风', '旧设置应已合并进新命名空间');
+  assert.equal(values.has('wbe_settings_v1'), true, '异步保存未 resolve 前不得删除旧备份');
+  resolveSave();
+  await new Promise(done => setImmediate(done));
+  assert.equal(values.has('wbe_settings_v1'), false, '保存确认后才清理旧备份');
+
+  values.set('wbe_settings_v1', JSON.stringify({ style: '待保留的旧文风' }));
+  const module2 = await import(`../src/runtime.js?case=${moduleId++}`);
+  assert.equal(module2.createRuntime().getSettings().style, '待保留的旧文风');
+  assert.equal(values.has('wbe_settings_v1'), true);
+  rejectSave(new Error('disk full'));
+  await new Promise(done => setImmediate(done));
+  assert.equal(values.has('wbe_settings_v1'), true, '保存失败必须保留旧备份');
+});

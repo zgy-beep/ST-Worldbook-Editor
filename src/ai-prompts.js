@@ -151,7 +151,8 @@ const THINKING_TAGS = ['thinking', 'think', 'reasoning', 'thought', 'analysis'];
 
 // 同时匹配 ```json 与 ~~~json；只在这里提取“标记为 json”的围栏，普通围栏
 // 仍留在正文里参与候选扫描，以免把示例代码误当成优先结果。
-const FENCE_RE = /(^|\n)([ \t]{0,3})(`{3,}|~{3,})[ \t]*([^\r\n]*)\r?\n([\s\S]*?)\r?\n?[ \t]{0,3}\3[ \t]*(?=\r?\n|$)/g;
+// 闭栏允许同字符族 >=3 个（开栏 ```` 可由 ``` 闭合），否则围栏优先级会失效
+const FENCE_RE = /(^|\n)([ \t]{0,3})(`|~){3,}[ \t]*([^\r\n]*)\r?\n([\s\S]*?)\r?\n?[ \t]{0,3}\3{3,}[ \t]*(?=\r?\n|$)/g;
 
 function preview(text, max = 180) {
   const body = String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -223,25 +224,31 @@ const SEG_MAX_PARTS = 3;
  * @returns {string[]} 长度 ≥ 1；短文本返回单元素数组
  */
 export function splitTextForRetry(text, { maxChars = SEG_MAX_CHARS, maxParts = SEG_MAX_PARTS } = {}) {
+  const limit = Math.floor(Number(maxChars));
+  const partsLimit = Math.floor(Number(maxParts));
+  // 非正 / 非法选项不得让步长归零或 while 循环无法收敛
+  if (!Number.isFinite(limit) || limit < 1 || !Number.isFinite(partsLimit) || partsLimit < 1) {
+    return [String(text ?? '')];
+  }
   const src = String(text ?? '');
-  if (src.trim().length <= maxChars) return [src];
+  if (src.trim().length <= limit) return [src];
   const blocks = src.split(/(\n{2,})/).filter(Boolean);
   const units = [];
   for (const block of blocks) {
-    if (/^\n+$/.test(block) || block.length <= maxChars) { units.push(block); continue; }
+    if (/^\n+$/.test(block) || block.length <= limit) { units.push(block); continue; }
     for (const sentence of block.split(/(?<=[。！？!?；;])/).filter(Boolean)) {
-      if (sentence.length <= maxChars) { units.push(sentence); continue; }
-      for (let i = 0; i < sentence.length; i += maxChars) units.push(sentence.slice(i, i + maxChars));
+      if (sentence.length <= limit) { units.push(sentence); continue; }
+      for (let i = 0; i < sentence.length; i += limit) units.push(sentence.slice(i, i + limit));
     }
   }
   const parts = [];
   let buf = '';
   for (const unit of units) {
-    if (buf && buf.length + unit.length > maxChars) { parts.push(buf); buf = unit; }
+    if (buf && buf.length + unit.length > limit) { parts.push(buf); buf = unit; }
     else buf += unit;
   }
   if (buf) parts.push(buf);
-  while (parts.length > maxParts) {
+  while (parts.length > partsLimit) {
     let best = 0;
     for (let i = 1; i < parts.length - 1; i += 1) {
       if (parts[i].length + parts[i + 1].length < parts[best].length + parts[best + 1].length) best = i;

@@ -27,3 +27,11 @@ test('classifyKeyword：普通 / 合法正则 / 非法正则 / 高危回溯', ()
   assert.equal(classifyKeyword(undefined), 'plain');
   assert.equal(classifyKeyword(123), 'plain');
 });
+
+test('isRedosPattern：拦截组内量词 / 重叠交替被外层量词包裹的高危写法', () => {
+  for (const pattern of ['(\\w+\\s?)*', '(a|aa)+', '(a?){2,}', '(?:ab|abc)+']) {
+    assert.equal(isRedosPattern(pattern), true, `应拦截高危回溯：${pattern}`);
+    assert.equal(classifyKeyword(`/${pattern}/i`), 'redos');
+  }
+  assert.equal(isRedosPattern('(?:港|湾)+'), false, '无重叠的互斥交替仍属安全正则');
+});

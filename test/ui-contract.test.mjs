@@ -10,10 +10,18 @@ const read = path => readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const stripComments = css => css.replace(/\/\*[\s\S]*?\*\//g,'');
 // 同时包含未跟踪的新文件，避免新加的样式/模块在依赖检查里被漏掉
 const trackedFiles = () => execSync('git ls-files --cached --others --exclude-standard',{cwd:repoRoot,encoding:'utf8'}).trim().split('\n').filter(Boolean);
+// 动态枚举 src/ 下的运行时 JS 文件，新加模块自动纳入静态守卫，不用手工登记
+const srcJsFiles = () => trackedFiles().filter(file => file.startsWith('src/') && file.endsWith('.js')).sort();
 
 test('extension manifest references local assets and exported lifecycle hooks',async()=>{
   const manifest=JSON.parse(read('manifest.json'));
-  assert.equal(manifest.version,'0.12.8');
+  const packageJson=JSON.parse(read('package.json'));
+  assert.equal(manifest.version,packageJson.version,'manifest.json 与 package.json 版本必须一致');
+  assert.match(manifest.version,/^\d+\.\d+\.\d+$/);
+  // 版本一致性：README / AGENTS / 业务样式头注释都必须跟 manifest 同版本
+  assert.ok(read('README.md').includes(`当前版本：\`${manifest.version}\``),'README 当前版本未同步');
+  assert.ok(read('AGENTS.md').includes(`当前版本 \`${manifest.version}\``),'AGENTS.md 当前版本未同步');
+  assert.ok(read('src/styles/style.css').includes(`v${manifest.version}`),'style.css 头注释版本未同步');
   for(const key of ['js','css']) assert.ok(existsSync(new URL('../'+manifest[key],import.meta.url)));
   const source=read(manifest.js);
   for(const hook of Object.values(manifest.hooks)) assert.match(source,new RegExp(`export (?:async )?function ${hook}\\(`));
@@ -102,6 +110,11 @@ test('diagnostic logger is a zero-dependency leaf wired into bootstrap and setti
   for(const action of ['logcopy','logsave','logclear','logdebug']) {
     assert.match(editorSource,new RegExp(`data-a="${action}"`));
   }
+  // 错误日志只传元信息摘要：禁止把原始 err / err.message 直接交给 logger（可能携带模型原文）
+  assert.match(editorSource,/function errMeta\(/);
+  assert.match(editorSource,/function safeLogText\(/);
+  assert.doesNotMatch(editorSource,/log(?:AI|IO|Set)?\.(?:debug|info|warn|error)\([^;\n]*,\s*err\s*\)/);
+  assert.doesNotMatch(editorSource,/log(?:AI|IO|Set)?\.(?:debug|info|warn|error)\([^;\n]*error:\s*err\b(?!Meta)/);
   // 面板增高契约：关闭 size 持久化（防旧 px 存档压矮）+ 业务作用域内把高度 token 提到 94vh
   assert.match(editorSource,/persist: \{ size: false/);
   assert.match(stripComments(read('src/styles/style.css')),/--nvui-panel-max-h:\s*94vh/);
@@ -150,7 +163,8 @@ test('host access stays inside runtime.js and Wave 1 safeguards are wired',()=>{
   const stripJsComments=source=>source
     .replace(/\/\*[\s\S]*?\*\//g,'')
     .replace(/(^|\n)[ \t]*\/\/[^\n]*/g,'$1');
-  const srcFiles=['src/index.js','src/runtime.js','src/Worldbook-Editor.js','src/ai-prompts.js','src/jb-presets.js','src/worldbook-api.js','src/health-rules.js','src/logger.js','src/audit-prompts.js','src/audit-report.js'];
+  const srcFiles=srcJsFiles();
+  assert.ok(srcFiles.includes('src/Worldbook-Editor.js'),'未枚举到 src/ 运行时模块');
   for(const file of srcFiles){
     if(file==='src/runtime.js') continue;
     assert.doesNotMatch(stripJsComments(read(file)),/globalThis\.SillyTavern|SillyTavern\.getContext/,
@@ -191,7 +205,7 @@ test('storage red lines and Wave 2 contracts are wired',()=>{
   const stripJsComments=source=>source
     .replace(/\/\*[\s\S]*?\*\//g,'')
     .replace(/(^|\n)[ \t]*\/\/[^\n]*/g,'$1');
-  const srcFiles=['src/index.js','src/runtime.js','src/Worldbook-Editor.js','src/ai-prompts.js','src/jb-presets.js','src/worldbook-api.js','src/health-rules.js','src/logger.js','src/trigger-sim.js','src/audit-prompts.js','src/audit-report.js'];
+  const srcFiles=srcJsFiles();
   // A4：存储红线（任何模块都不得清空宿主 localStorage）
   for(const file of srcFiles){
     assert.doesNotMatch(stripJsComments(read(file)),/localStorage\.clear\s*\(/,`${file} 不得调用 localStorage.clear()`);

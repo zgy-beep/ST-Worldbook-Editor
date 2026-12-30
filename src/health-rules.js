@@ -10,12 +10,35 @@
 
 /** 嵌套量词启发式：`(a+)+`、`(a*)*`、`a{1,}b{2,}` 这类写法可能灾难性回溯。 */
 const NESTED_QUANTIFIER = /(\+|\*|\{[0-9, ]+\})\s*\)?\s*(\+|\*|\{[0-9, ]+\})/;
+/** 被外层量词包裹的分组（含非捕获组），用于进一步检查组内是否存在回溯诱因。 */
+const QUANTIFIED_GROUP = /\((?:\?:)?([^()]*)\)(\+|\*|\{[0-9, ]*\})/g;
 
 /** 词条关键词里用 `/pattern/flags` 写的正则，命中前需要先过 ReDoS 启发式与语法校验。 */
-const REGEX_KEYWORD = /^\/(.+)\/([gimsuy]*)$/;
+export const REGEX_KEYWORD = /^\/(.+)\/([gimsuy]*)$/;
+
+function riskyGroupInner(inner) {
+  // 组内自带量词或可选项（如 \w+\s?、a?），外层再加量词即可能指数回溯
+  if (/[+*?]|\{[0-9, ]*\}/.test(inner)) return true;
+  // 交替分支存在公共前缀（如 a|aa、ab|abc），与外层量词叠加同样会灾难性回溯
+  const alts = inner.split('|');
+  for (let i = 0; i < alts.length; i += 1) {
+    for (let j = i + 1; j < alts.length; j += 1) {
+      const a = alts[i], b = alts[j];
+      if (a && b && (a.startsWith(b) || b.startsWith(a))) return true;
+    }
+  }
+  return false;
+}
 
 export function isRedosPattern(pattern) {
-  return NESTED_QUANTIFIER.test(String(pattern ?? ''));
+  const source = String(pattern ?? '');
+  if (NESTED_QUANTIFIER.test(source)) return true;
+  for (const match of source.matchAll(QUANTIFIED_GROUP)) {
+    // 外层 {0,1} / ? 不会指数放大；其余量词配合组内不确定性需拦截
+    if (match[2] === '?') continue;
+    if (riskyGroupInner(match[1])) return true;
+  }
+  return false;
 }
 
 /**

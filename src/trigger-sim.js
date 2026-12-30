@@ -13,7 +13,7 @@
  * 本模块只 import 另一个零依赖叶子模块，可被 Node 直接测试。
  */
 
-import { isRedosPattern } from './health-rules.js';
+import { classifyKeyword, REGEX_KEYWORD } from './health-rules.js';
 
 const SEC_LABEL = Object.freeze({
   and_any: '次要词任意命中',
@@ -27,9 +27,9 @@ export function matchKeyword(keyword, text) {
   const k = String(keyword ?? '');
   if (!k) return false;
   const t = String(text ?? '');
-  const regex = k.match(/^\/(.+)\/([gimsuy]*)$/);
+  const regex = k.match(REGEX_KEYWORD);
   if (!regex) return t.toLowerCase().includes(k.toLowerCase());
-  if (isRedosPattern(regex[1])) return false;
+  if (classifyKeyword(k) !== 'regex') return false;
   try {
     return new RegExp(regex[1], regex[2]).test(t);
   } catch {

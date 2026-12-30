@@ -29,8 +29,8 @@ const MAX_KEYS = 40;
 const MAX_ARRAY = 40;
 const MAX_DEPTH = 4;
 
-/** 敏感字段名（只匹配整键，不会误伤世界书条目的 `keys` / `keys_secondary`）。 */
-const SENSITIVE_KEY = /^(?:key|apikey|api[-_]?key|authorization|auth|token|access[-_]?token|secret|password|passwd|cookie|set-cookie)$/i;
+/** 敏感字段名（整键匹配，覆盖 x-api-key / authToken / client_secret 等变体，不误伤 `keys` / `keys_secondary`）。 */
+const SENSITIVE_KEY = /^(?:key|apikey|api[-_]?key|authorization|auth|token|secret|password|passwd|cookie|(?:[a-z0-9]+[-_]?)+(?:key|token|secret|password|cookie))$/i;
 
 /** 字符串内联脱敏规则：覆盖常见的密钥形态，避免事件消息里夹带 token。 */
 const INLINE_RULES = [
@@ -67,9 +67,9 @@ export function sanitizeDetail(value, depth = 0, seen = new WeakSet()) {
 
     if (value instanceof Error) {
         const out = {
-            name: String(value.name || 'Error'),
+            name: redactText(String(value.name || 'Error')),
             message: redactText(value.message || ''),
-            stack: clampString(value.stack || ''),
+            stack: redactText(value.stack || ''),
         };
         if (value.cause !== undefined && depth < MAX_DEPTH) out.cause = sanitizeDetail(value.cause, depth + 1, seen);
         return out;
@@ -242,7 +242,11 @@ function makeLogger(shared, scope) {
             const env = options.env && typeof options.env === 'object' ? options.env : {};
             const lines = ['ST-Worldbook-Editor 诊断日志', `导出时间: ${formatTime(shared.now())}`];
             for (const [key, value] of Object.entries(env)) {
-                const text = typeof value === 'string' ? value : JSON.stringify(value);
+                let text;
+                if (typeof value === 'string') text = value;
+                else {
+                    try { text = JSON.stringify(sanitizeDetail(value)); } catch { text = '[Unserializable]'; }
+                }
                 lines.push(`${key}: ${redactText(text)}`);
             }
             lines.push(`日志级别: ${shared.level}`, `条数: ${shared.entries.length}/${shared.capacity}`, '', '--- 日志明细 ---');

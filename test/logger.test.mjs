@@ -193,3 +193,25 @@ test('getLogger：懒创建单例，reset 后拿到新实例', () => {
   assert.equal(second.counts().total, 0);
   resetLoggerForTests();
 });
+
+test('脱敏：Error stack 与扩展敏感键变体不得泄露密钥', () => {
+  const err = new Error('上游 401');
+  err.stack = 'Error: 上游 401\n  at request (https://api.example.com/v1?api_key=sk-stack-secret-123456)\n  Authorization: Bearer abcdefghijklmnop';
+  const sanitized = sanitizeDetail(err);
+  assert.ok(!JSON.stringify(sanitized).includes('sk-stack-secret-123456'));
+  assert.ok(!JSON.stringify(sanitized).includes('abcdefghijklmnop'));
+  const log = quietLogger();
+  log.warn('请求头', { 'x-api-key': 'sk-header-secret-123456', authToken: 'tok_secret_value', client_secret: 'cs_123456', keys: ['港口'] });
+  const detail = log.getEntries()[0].detail;
+  assert.equal(detail['x-api-key'], '***');
+  assert.equal(detail.authToken, '***');
+  assert.equal(detail.client_secret, '***');
+  assert.deepEqual(detail.keys, ['港口']);
+});
+
+test('exportText：循环引用环境对象不得中断导出', () => {
+  const env = { name: '循环' };
+  env.self = env;
+  const text = quietLogger().exportText({ env });
+  assert.match(text, /\[Circular\]/);
+});

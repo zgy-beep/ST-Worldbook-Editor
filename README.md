@@ -4,7 +4,7 @@
 
 本扩展不再要求把整段脚本粘贴进酒馆助手的脚本库。它通过 `manifest.json` 声明入口、样式和生命周期钩子，可由 SillyTavern 扩展管理器安装；界面与运行时资源全部随扩展本地提供，不依赖网络 CDN。
 
-当前版本：`0.12.7`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+当前版本：`0.12.8`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
 
 ## 0.12.8 破限页可以直接试跑，列表直接告诉你哪条概率不满
 
@@ -265,8 +265,8 @@ AI 页原来有 11 个 chip 平铺，指令都是「润色文风」「精简压�
 扩展管理器会读取 `manifest.json` 并按标准扩展流程加载 `src/index.js` 与 `src/styles/style.css`。
 
 > **分支选择**：日常使用推荐 **`release` 分支**，它只保留扩展运行时；需要测试、审计与开发资料时用 **`main` 分支**。
-> `release` 包含 `manifest.json`、`LICENSE`、`README.md`、`src/` 下 8 个 JS
-> （`index.js`、`runtime.js`、`Worldbook-Editor.js`、`worldbook-api.js`、`ai-prompts.js`、`jb-presets.js`、`logger.js`、`health-rules.js`）
+> `release` 包含 `manifest.json`、`LICENSE`、`README.md`、`src/` 下 11 个 JS
+> （`index.js`、`runtime.js`、`Worldbook-Editor.js`、`worldbook-api.js`、`ai-prompts.js`、`jb-presets.js`、`logger.js`、`health-rules.js`、`trigger-sim.js`、`audit-prompts.js`、`audit-report.js`）
 > 与 2 个 CSS（`styles/style.css`、`styles/host-isolation.css`），以及 `ui-kit/` 的
 > `nvui-api.js`、`tokens.css`、`components.css`。
 > 酒馆的扩展管理器原生支持分支切换（扩展卡片上的 **Switch branch**），
@@ -553,8 +553,11 @@ ST-Worldbook-Editor/
 │  ├─ Worldbook-Editor.js    # 编辑器业务与界面，导出 initializeEditor(runtime)
 │  ├─ worldbook-api.js       # 世界书读写兼容层（酒馆助手新旧接口）
 │  ├─ ai-prompts.js          # AI 消息拼装与 JSON 解析
+│  ├─ audit-prompts.js       # AI 审查 / 修复提示词与契约常量（零 import）
+│  ├─ audit-report.js        # 审查报告归一 / 合并 / 指纹 / 失效判定（纯函数）
 │  ├─ jb-presets.js          # 破限预设/自定义保存校验纯函数（零运行时）
 │  ├─ health-rules.js        # 体检/关键词触发规则纯函数（零依赖，Node 可测）
+│  ├─ trigger-sim.js         # 触发仿真纯函数（依赖 health-rules，Node 可测）
 │  ├─ logger.js              # 诊断日志（零依赖叶子模块：内存环形缓冲 + 脱敏）
 │  └─ styles/
 │     ├─ style.css           # 业务样式：导入 Kit 令牌与组件（零 !important）
@@ -698,7 +701,7 @@ npm run test:browser
 | 分支 | 内容 | 用途 |
 |---|---|---|
 | `main` | 完整仓库：扩展 + `ui-kit/` 全量 + `test/` + `docs/` | 开发、评审、跑测试 |
-| `release` | 仅扩展运行时（含 `src/jb-presets.js`） | 分发给酒馆扩展管理器 |
+| `release` | 仅扩展运行时（含 `src/jb-presets.js`、`src/audit-prompts.js`、`src/audit-report.js`） | 分发给酒馆扩展管理器 |
 
 `release` 分支从 `main` 派生，只做减法，不引入任何 `main` 上不存在的文件。
 在 `main` 上改动运行时代码后，需按运行时 allowlist 同步到 `release`：
@@ -708,6 +711,7 @@ git checkout release
 git restore --source main --staged --worktree -- manifest.json LICENSE README.md \
   src/index.js src/runtime.js src/Worldbook-Editor.js \
   src/worldbook-api.js src/ai-prompts.js src/jb-presets.js \
+  src/audit-prompts.js src/audit-report.js src/trigger-sim.js \
   src/logger.js src/health-rules.js \
   src/styles/style.css src/styles/host-isolation.css \
   ui-kit/nvui-api.js ui-kit/tokens.css ui-kit/components.css ui-kit/LICENSE

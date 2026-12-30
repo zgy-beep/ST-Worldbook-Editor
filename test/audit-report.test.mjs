@@ -205,9 +205,54 @@ test('mergeAuditReports 保留各批 conflicts / wording / pending 并统一重�
 test('指纹与摘要工具保持稳定', () => {
   assert.equal(hashText('abc'), hashText('abc'));
   assert.notEqual(hashText('abc'), hashText('abd'));
-  assert.deepEqual(fingerprintEntries([{ uid: 1, name: 'a', content: 'b' }]), { 1: hashText('a\nb') });
+  assert.deepEqual(fingerprintEntries([{ uid: 1, name: 'a', content: 'b' }]), { 1: hashText('a\n\non\nb') });
+  // 送审视图包含 keys 与 enabled：只改关键词或启停也必须让审查报告失效
+  assert.notEqual(
+    fingerprintEntries([{ uid: 1, name: 'a', content: 'b', keys: ['港口'] }])[1],
+    fingerprintEntries([{ uid: 1, name: 'a', content: 'b', keys: ['灯塔'] }])[1],
+  );
+  assert.notEqual(
+    fingerprintEntries([{ uid: 1, name: 'a', content: 'b', enabled: true }])[1],
+    fingerprintEntries([{ uid: 1, name: 'a', content: 'b', enabled: false }])[1],
+  );
 
   const report = normalizeAuditReport(rawReport(), { book: '验收世界书', entries });
   assert.deepEqual(countSeverities(report), { 致命: 1, 中等: 0, 轻微: 0 });
   assert.equal(describeSources(report.conflicts[0]), '《港口》 / 《灯塔》');
+});
+
+test('归一化容错：类型空白、严格 uid、合并告警累加', () => {
+  const entries = [{ uid: 1, name: '港口', content: '潮汐港灯火通明' }];
+  const report = normalizeAuditReport({
+    conflicts: [{
+      type: '能力 / 规则冲突', severity: '致命（硬冲突）', nature: '显性',
+      sources: [{ uid: 1, quote: '潮汐港灯火通明' }, { uid: false, quote: '伪造' }, { uid: [], quote: '伪造' }],
+    }],
+    wording: [], pending: [],
+  }, { book: '测试书', entries });
+  assert.equal(report.conflicts[0].type, '能力/规则冲突');
+  assert.equal(report.conflicts[0].severity, '致命');
+  assert.equal(report.conflicts[0].sources.length, 3);
+  assert.equal(report.conflicts[0].sources[0].uidValid, true);
+  assert.equal(report.conflicts[0].sources[1].uidValid, false, 'false 不得被宽松转成 uid 0');
+  assert.equal(report.conflicts[0].sources[2].uidValid, false, '[] 不得被宽松转成 uid 0');
+
+  const first = normalizeAuditReport({ conflicts: [{ type: '专名不一致', severity: '未知级别' }], wording: [], pending: [] }, { book: '测试书', entries });
+  const second = normalizeAuditReport({ conflicts: [{ type: '状态冲突', severity: '致命' }], wording: [], pending: [] }, { book: '测试书', entries });
+  const merged = mergeAuditReports([first, second], { book: '测试书', entries });
+  assert.equal(first.warnings.severityFallback, 1);
+  assert.equal(merged.warnings.severityFallback, 1, '分批合并不得丢掉各批告警');
+  assert.equal(merged.warnings.typeFallback, 0, '兜底类型「其他」不应重复计入 fallback');
+  assert.equal(merged.conflicts[0].sourceId, '1', '合并后应保留原批次来源 id');
+});
+
+test('parseAuditMarkdown：严重程度包含匹配与转义竖线', () => {
+  const rows = parseAuditMarkdown([
+    '| # | 类型 | 严重程度 | 摘要 |',
+    '|---|---|---|---|',
+    '| 1 | 状态冲突 | 致命（硬冲突） | 甲\\|乙 描述矛盾 |',
+  ].join('\n'));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].severity, '致命');
+  assert.equal(rows[0].summary, '甲|乙 描述矛盾');
 });

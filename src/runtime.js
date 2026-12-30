@@ -46,6 +46,9 @@ const BLOCKED_LAYOUT_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
 let migrationChecked = false;
 let warnedNoContext = false;
+/** 异步保存未确认落盘前，保留 wbe_settings_v1 备份，避免刷新/写盘失败导致旧配置丢失。 */
+let saveInFlight = null;
+let legacyRemovalPending = false;
 
 function warn(...args) {
   // 统一进诊断日志（控制台镜像由 logger 负责，前缀仍是 [ST-Worldbook-Editor/runtime]）
@@ -134,8 +137,21 @@ function persistSettings() {
 
   try {
     const result = fn.call(context);
-    if (result && typeof result.catch === 'function') {
-      result.catch(err => warn('保存扩展设置失败', err));
+    if (result && typeof result.then === 'function') {
+      const promise = Promise.resolve(result).then(
+        () => {
+          if (saveInFlight === promise) saveInFlight = null;
+          if (legacyRemovalPending) {
+            legacyRemovalPending = false;
+            removeLegacySettings();
+          }
+        },
+        err => {
+          warn('保存扩展设置失败', err);
+          if (saveInFlight === promise) saveInFlight = null;
+        },
+      );
+      saveInFlight = promise;
     }
     return true;
   } catch (err) {
@@ -253,12 +269,13 @@ export function getSettings() {
   let legacyToRemove = false;
 
   if (!migrationChecked) {
-    migrationChecked = true;
     const legacy = readLegacySettings();
     if (legacy) {
       settings = mergeLegacySettings(settings, legacy);
       legacyToRemove = true;
       changed = true;
+    } else {
+      migrationChecked = true;
     }
   }
 
@@ -272,7 +289,15 @@ export function getSettings() {
   }
 
   const saved = changed ? persistSettings() : true;
-  if (legacyToRemove && saved) removeLegacySettings();
+  if (legacyToRemove) {
+    // 仅在同步保存确认或异步 Promise resolve 后才删旧键；失败时保留备份并允许下次重试迁移
+    if (saved && !saveInFlight) {
+      removeLegacySettings();
+      migrationChecked = true;
+    } else {
+      legacyRemovalPending = true;
+    }
+  }
   if (changed) log.info('扩展设置已初始化或补全默认值', { legacyMigrated: legacyToRemove, saved });
 
   return settings;
@@ -292,7 +317,7 @@ export function saveSettings() {
  */
 export function resetSettings() {
   migrationChecked = true;
-  removeLegacySettings();
+  legacyRemovalPending = false;
 
   const store = getExtensionSettingsStore();
   if (!store) return null;
@@ -312,7 +337,8 @@ export function resetSettings() {
   fillDefaults(target);
   target.layout = {};
   store[EXTENSION_NAME] = target;
-  persistSettings();
+  if (persistSettings() && !saveInFlight) removeLegacySettings();
+  else legacyRemovalPending = true;
   return target;
 }
 

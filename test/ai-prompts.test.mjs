@@ -545,3 +545,15 @@ test('段落过多时合并到 maxParts 以内，仍不丢字', () => {
   assert.equal(parts.join(''), body + tail);
 });
 
+
+test('splitTextForRetry：非法 / 非正选项不死循环，返回原文单段', () => {
+  const text = '端口灯火通向远方的灯塔。'.repeat(20);
+  for (const options of [{ maxChars: 0 }, { maxParts: 0 }, { maxChars: -5, maxParts: -1 }, { maxChars: NaN }, { maxParts: Infinity }]) {
+    assert.deepEqual(splitTextForRetry(text, options), [text]);
+  }
+});
+
+test('parseAIJSON：开栏 4 反引号可由 3 反引号闭合，围栏内 JSON 优先', () => {
+  const raw = '示例：\n````json\n[{"uid":1,"content":"正确条目"}]\n```\n示例结束';
+  assert.deepEqual(parseAIJSON(raw, CONTRACT), [{ uid: 1, content: '正确条目' }]);
+});

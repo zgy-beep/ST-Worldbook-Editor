@@ -6,6 +6,7 @@ import {
   AUDIT_ENTRY_CHARS,
   AUDIT_PRESETS,
   AUDIT_SCHEMA,
+  AUDIT_TYPES,
   AUDIT_SYSTEM,
   DEFAULT_AUDIT_PROMPT,
   auditEntryView,
@@ -143,7 +144,7 @@ test('canUseDirection：保留 A/B 需要两个来源，多选修复只允许改
 });
 
 test('默认审查规则覆盖 7 个检查维度与判定规则，且不写输出格式', () => {
-  for (const word of ['专名不一致', '时间线冲突', '能力 / 规则冲突', '关系冲突', '状态冲突', '条目与卡冲突', '重复且不一致']) {
+  for (const word of AUDIT_TYPES) {
     assert.ok(DEFAULT_AUDIT_PROMPT.includes(word), `默认规则缺少维度：${word}`);
   }
   for (const word of ['不能同时为真', '未提及', '显性', '潜在', '待确认']) {

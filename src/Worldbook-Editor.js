@@ -48,6 +48,18 @@ export function initializeEditor(runtime) {
   const logAI = log.child('ai');
   const logIO = log.child('io');
   const logSet = log.child('settings');
+  // 日志只收可归类元信息：错误消息 / 吐司文案可能携带模型原文（invalidJSON 的「原文：…」），
+  // 剥掉原文尾段并截断，避免世界书正文或 AI 响应进入日志缓冲。
+  function safeLogText(text, max = 160) {
+    return String(text ?? '').replace(/。?原文：[\s\S]*$/, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  }
+  function errMeta(err) {
+    if (!err) return null;
+    const meta = { name: err.name || 'Error', message: safeLogText(err.message || err) };
+    if (err.refused) meta.refused = true;
+    if (err.timeout) meta.timeout = true;
+    return meta;
+  }
   async function ensureNVUI() {
     const api = runtime.NVUI;
     if (!api || api.version !== '2.8.0' || typeof api.createPanel !== 'function') throw new Error('需要本地 NVUI Kit 2.8.0');
@@ -62,7 +74,7 @@ export function initializeEditor(runtime) {
           NVUI.showToast({ message: m, type, icon });
           return;
         } catch (err) {
-          log.warn('NVUI 吐司失败，回退 toastr', err);
+          log.warn('NVUI 吐司失败，回退 toastr', { error: errMeta(err) });
         }
       }
       const host = globalThis.toastr;
@@ -75,10 +87,10 @@ export function initializeEditor(runtime) {
           }
         }
       } catch (err) {
-        log.warn('toastr 回退失败', err);
+        log.warn('toastr 回退失败', { error: errMeta(err) });
       }
       // 两种宿主反馈都不可用时，至少让诊断日志留痕（不再裸 console）
-      log.info(String(m));
+      log.info(safeLogText(m, 120));
     },
     success(m) { toast.show(m, 'success', 'fa-solid fa-circle-check'); },
     error(m) { toast.show(m, 'danger', 'fa-solid fa-circle-exclamation'); },
@@ -163,7 +175,7 @@ export function initializeEditor(runtime) {
   const S = {
     books: [], book: '', entries: [], sel: null, checked: new Set(), q: '', flt: 'all', groupFlt: 'all', sort: 'idx', tab: 'entries', view: 'edit', dirty: false, undo: [], models: [],
     importDraft: null,
-    tool: { find: '', rep: '', re: false, probe: '', f: { content: true, keys: false, name: false }, aiConflicts: [], conflictSrc: null, healthStale: true },
+    tool: { find: '', rep: '', re: false, probe: '', f: { content: true, keys: false, name: false }, aiConflicts: [], conflictSrc: null, healthStale: true, bpos: 'after_character_definition' },
     // AI 审查（只读）与「从冲突发起修复」：与 S.ai 完全分离，不复用「修改结果为空」语义
     audit: {
       prompt: DEFAULT_AUDIT_PROMPT,
@@ -199,7 +211,7 @@ export function initializeEditor(runtime) {
   const jbPresetUi = { mode: '', name: '', error: '', targetId: '', pending: null };
   let root = null, panel = null, closeBtnEl = null, built = false;
   let capKey = null, capClick = null, beforeUnloadHandler = null;
-  let qTimer = null, dragCleanup = null;
+  let qTimer = null, dragCleanup = null, loadSeq = 0, actQueue = Promise.resolve();
   const CFG = runtime.getSettings();
   // 「设置 → 诊断日志 → 详细日志」开关：debug 打开才记录请求元信息等细节
   log.setLevel(CFG.debug ? 'debug' : 'info');
@@ -208,7 +220,7 @@ export function initializeEditor(runtime) {
       // G02：宿主是否真的提供保存接口，UI 要如实反馈（false = 仅保存在内存）
       return runtime.saveSettings() !== false;
     } catch (err) {
-      logSet.warn('扩展设置保存失败', err);
+      logSet.warn('扩展设置保存失败', { error: errMeta(err) });
       toast.error('设置保存失败：' + (err.message || err));
       return false;
     }
@@ -248,9 +260,11 @@ export function initializeEditor(runtime) {
   function advancedInfo(e) {
     const recursion = A.recursion(e) || {}, effect = A.effect(e) || {};
     const yn = value => (value === true ? '是' : value === false ? '否' : '未设置');
-    return `扫描深度 ${A.scanDepth(e)} · at_depth 角色 ${A.role(e)}；`
-      + `递归：防止传入 ${yn(recursion.prevent_incoming)} / 防止传出 ${yn(recursion.prevent_outgoing)} / 延迟 ${recursion.delay_until ?? '未设置'}；`
-      + `效果：黏性 ${yn(effect.sticky)} / 冷却 ${effect.cooldown ?? '未设置'} / 延迟 ${effect.delay ?? '未设置'}。`;
+    // 这些字段可经导入 / JSON 视图写入任意字符串，必须转义后再入 DOM
+    const safe = value => esc(value ?? '未设置');
+    return `扫描深度 ${safe(A.scanDepth(e))} · at_depth 角色 ${safe(A.role(e))}；`
+      + `递归：防止传入 ${yn(recursion.prevent_incoming)} / 防止传出 ${yn(recursion.prevent_outgoing)} / 延迟 ${safe(recursion.delay_until)}；`
+      + `效果：黏性 ${yn(effect.sticky)} / 冷却 ${safe(effect.cooldown)} / 延迟 ${safe(effect.delay)}。`;
   }
   function patch(e, c) {
     const p = { uid: e.uid }, n = isNew(e);
@@ -415,8 +429,10 @@ export function initializeEditor(runtime) {
   const TK = new WeakMap();
   const tokE = e => { let v = TK.get(e); if (v == null) TK.set(e, (v = tok(e.content))); return v; };
   const cur = () => S.entries.find(e => String(e.uid) === String(S.sel));
-  const picked = () => S.entries.filter(e => S.checked.has(e.uid));
+  const picked = () => { const keys = new Set([...S.checked].map(String)); return S.entries.filter(e => keys.has(String(e.uid))); };
   const guard = () => !S.dirty || confirm('有未保存的修改，确定放弃？');
+  // 编辑区异步 AI 动作回包前若切书/切条目/切视图，必须丢弃结果，防止串写
+  const formToken = () => JSON.stringify([S.book, S.sel, S.view, S.tab]);
   const setDirty = v => { S.dirty = v; $('#wbe-dot', root).prop('hidden', !v); };
   const askNum = l => { const v = prompt(l); return v === null || v.trim() === '' || isNaN(+v) ? null : +v; };
   const field = (l, i) => `<label class="wbe-field"><span>${l}</span>${i}</label>`;
@@ -437,9 +453,14 @@ export function initializeEditor(runtime) {
     await loadEntries();
   }
   async function loadEntries(keep) {
-    const entries = S.book ? await apiGetEntries(S.book) : [];
+    const book = S.book, seq = ++loadSeq;
+    const entries = book ? await apiGetEntries(book) : [];
+    // 快速连续切书时，晚到的旧书回包不得覆盖当前书名对应的条目列表
+    if (seq !== loadSeq || book !== S.book) return;
     S.entries = Array.isArray(entries) ? entries : [];
     log.debug('条目已加载', { book: S.book || '（未选择）', count: S.entries.length });
+    // 切书后旧书的导入草稿不再可信
+    if (S.importDraft && S.importDraft.book !== S.book) S.importDraft = null;
     // G01：切书后旧书生成的冲突报告不再可信，清空报告与来源标记并复位状态文案
     if (S.tool.conflictSrc && S.tool.conflictSrc.book !== S.book) {
       S.tool.aiConflicts = [];
@@ -463,13 +484,22 @@ export function initializeEditor(runtime) {
     renderAudit();
     refreshAIMeta();
   }
-  async function act(msg, fn) {
-    try {
-      S.undo.push({ book: S.book, j: JSON.stringify(S.entries) });
-      while (S.undo.length > 20 || (S.undo.length > 3 && S.undo.reduce((s, x) => s + x.j.length, 0) > 6e6)) S.undo.shift();
-      await fn(); await loadEntries(true);
-      if (msg) toast.success(msg);
-    } catch (err) { S.undo.pop(); log.error('世界书写入失败（已回滚撤销快照）', err); toast.error('操作失败：' + (err.message || err)); }
+  function act(msg, fn) {
+    // 串行化写操作，避免撤销栈与 loadEntries 交错导致快照错配
+    const job = actQueue.then(async () => {
+      try {
+        S.undo.push({ book: S.book, j: JSON.stringify(S.entries) });
+        while (S.undo.length > 20 || (S.undo.length > 3 && S.undo.reduce((s, x) => s + x.j.length, 0) > 6e6)) S.undo.shift();
+        await fn(); await loadEntries(true);
+        if (msg) toast.success(msg);
+      } catch (err) {
+        S.undo.pop(); setDirty(true);
+        log.error('世界书写入失败（已回滚撤销快照）', { error: errMeta(err) });
+        toast.error('操作失败：' + (err.message || err));
+      }
+    });
+    actQueue = job.catch(() => {});
+    return job;
   }
   async function undo() {
     const s = S.undo.pop();
@@ -491,7 +521,7 @@ export function initializeEditor(runtime) {
         if (toCreate.length) await apiCreateEntries(s.book, toCreate);
       }
       S.book = s.book; await loadEntries(); toast.success('已撤销');
-    } catch (err) { log.error('撤销失败', err); toast.error('撤销失败：' + (err.message || err)); }
+    } catch (err) { log.error('撤销失败', { error: errMeta(err) }); toast.error('撤销失败：' + (err.message || err)); }
   }
   async function batch(c, msg) {
     const t = picked();
@@ -623,7 +653,7 @@ ${GUIDE}
         // 超时动辄两分钟，最多再给一次机会；5xx / 429 才走完三次退避。 
         if (err?.timeout && i >= 1) throw err;
         if (i === 2) break;
-        logAI.warn('上游接口瞬时失败，退避后重试', { attempt: i + 1, error: err });
+        logAI.warn('上游接口瞬时失败，退避后重试', { attempt: i + 1, error: errMeta(err) });
         await new Promise(resolve => setTimeout(resolve, 1200 * (i + 1)));
       }
     }
@@ -651,7 +681,7 @@ ${GUIDE}
       err = first;
     }
     if (!retryable(err)) throw err;
-    logAI.warn(err.refused ? '模型拒绝执行，追加加固指令重试' : 'AI 返回非法 JSON，按契约重试一次', { message: err.message });
+    logAI.warn(err.refused ? '模型拒绝执行，追加加固指令重试' : 'AI 返回非法 JSON，按契约重试一次', { error: errMeta(err) });
     const second = err.refused ? { reinforce: true } : { retry: true };
     try {
       return await attempt(second);
@@ -659,7 +689,7 @@ ${GUIDE}
       if (!retryable(secondErr)) throw secondErr;
       logAI.warn('第二次仍未返回可用结果，加固 + JSON 提醒再试一次', {
         refused: !!secondErr.refused,
-        message: secondErr.message,
+        error: errMeta(secondErr),
       });
       try {
         return await attempt({ retry: true, reinforce: true });
@@ -693,7 +723,7 @@ ${GUIDE}
       return await attempt([]);
     } catch (first) {
       if (!first.refused) throw first;
-      logAI.warn('文本任务被拒，追加加固指令重试', { message: first.message });
+      logAI.warn('文本任务被拒，追加加固指令重试', { error: errMeta(first) });
     }
     for (let round = 2; round <= 3; round += 1) {
       try {
@@ -806,7 +836,7 @@ ${GUIDE}
         }),
       ]).finally(() => { if (timer) clearTimeout(timer); });
     } catch (err) {
-      logAI.error('AI 请求失败', { model: CFG.mode === 'custom' ? CFG.model : '酒馆当前 API', format, retry, error: err });
+      logAI.error('AI 请求失败', { model: CFG.mode === 'custom' ? CFG.model : '酒馆当前 API', format, retry, error: errMeta(err) });
       throw err;
     }
     const reply = normalizeGenerateReply(raw);
@@ -869,7 +899,8 @@ ${GUIDE}
     if (!mkNew && !targets.length) return toast.warning('没有可修改的条目：请先选中或勾选条目');
     if (!mkNew && !f.length) return toast.warning('请至少勾选一个允许修改的字段');
     if (targets.length > 30 && !confirm(`将分批处理 ${targets.length} 条，会多次调用 AI，继续？`)) return;
-    a.busy = true; a.cancel = false; a.results = []; a.failed = []; a.status = '准备中…'; a.book = S.book; renderAI();
+    const aiBook = S.book;
+    a.busy = true; a.cancel = false; a.results = []; a.failed = []; a.status = '准备中…'; a.book = aiBook; renderAI();
     logAI.info('AI 批量开始', { scope: a.scope, targets: targets.length, fields: f });
     const brief = S.entries.slice(0, 150).map(e => `- [${e.uid}] ${A.name(e)} | ${A.keys(e).join(', ')}`).join('\n');
     const ctx = a.ctx && brief ? `\n\n【世界书现有条目（仅供参考，不要输出它们）】\n${brief}` : '';
@@ -880,13 +911,13 @@ ${GUIDE}
           if (o && (o.content || o.name)) a.results.push({ uid: null, ok: true, data: { name: String(o.name || '新条目'), keys: norm.keys(o.keys), content: String(o.content || ''), type: o.type }, accept: { name: true, keys: true, content: true } });
       } else {
         const parts = chunks(targets);
-        for (let i = 0; i < parts.length && !a.cancel; i++) {
+        for (let i = 0; i < parts.length && !a.cancel && aiBook === S.book; i++) {
           a.status = `处理中 ${i + 1}/${parts.length}…`; renderAI();
           const payload = parts[i].map(e => ({ uid: e.uid, name: A.name(e), keys: A.keys(e), content: e.content }));
           try {
             const out = await askJSON(editSys(f), `【指令】${a.instr}${ctx}${a.ctx ? styleRef(parts[i].map(x => x.uid)) : ''}\n\n【待修改条目】\n${JSON.stringify(payload)}`);
             for (const o of out) {
-              const e = parts[i].find(x => x.uid === +o?.uid); if (!e) continue;
+              const e = parts[i].find(x => String(x.uid) === String(o?.uid)); if (!e) continue;
               const ch = {};
               if (f.includes('name') && o.name != null && String(o.name) !== A.name(e)) ch.name = String(o.name);
               if (f.includes('keys') && o.keys != null && norm.keys(o.keys).join('\n') !== A.keys(e).join('\n')) ch.keys = norm.keys(o.keys);
@@ -897,17 +928,24 @@ ${GUIDE}
             if (a.cancel) break;
             // G11：单批失败不丢弃已完成的批次，记录下来等待「重试失败批次」
             a.failed.push({ uids: parts[i].map(x => x.uid), error: err.message || String(err) });
-            logAI.warn('AI 分批失败，已保留其它批次结果', { batch: i + 1, total: parts.length, error: err });
+            logAI.warn('AI 分批失败，已保留其它批次结果', { batch: i + 1, total: parts.length, error: errMeta(err) });
             if (parts.length === 1) throw err;
           }
         }
       }
-      if (a.cancel) a.status = '已取消';
+      if (aiBook !== S.book) {
+        a.results = []; a.failed = [];
+        a.status = '已切换世界书，本次建议已丢弃';
+      } else if (a.cancel) a.status = '已取消';
       else if (a.failed.length) a.status = `完成：${a.results.length} 项建议；${a.failed.length} 批失败（可重试失败批次）`;
       else if (a.results.length) a.status = `完成：${a.results.length} 项建议，请检查后应用`;
       // issue #1 §6：「没有给出任何修改」会让只读审查被误判为失败；改成准确的编辑模式文案
       else a.status = '模型未返回可应用的条目修改（若只想审查、不改条目，请用「工具 → AI 审查」）';
-    } catch (err) { logAI.error('AI 调用失败', { scope: a.scope, error: err }); a.status = ''; toast.error('AI 调用失败：' + (err.message || err)); }
+    } catch (err) {
+      logAI.error('AI 调用失败', { scope: a.scope, error: errMeta(err) });
+      if (aiBook !== S.book) { a.results = []; a.failed = []; a.status = '已切换世界书，本次建议已丢弃'; }
+      else { a.status = ''; toast.error('AI 调用失败：' + (err.message || err)); }
+    }
     a.busy = false; renderAI();
   }
   async function retryFailedAI() {
@@ -919,13 +957,26 @@ ${GUIDE}
     const failed = a.failed.slice();
     let succeeded = 0;
     for (const batch of failed) {
+      if (a.cancel) break;
+      if (a.book && a.book !== S.book) {
+        a.results = []; a.failed = [];
+        a.status = '已切换世界书，重试已中止';
+        a.busy = false; renderAI();
+        return;
+      }
       const items = S.entries.filter(e => batch.uids.some(uid => String(uid) === String(e.uid)));
       if (!items.length) { a.failed = a.failed.filter(item => item !== batch); continue; }
       const payload = items.map(e => ({ uid: e.uid, name: A.name(e), keys: A.keys(e), content: e.content }));
       try {
         const out = await askJSON(editSys(f), `【指令】${a.instr}${a.ctx ? styleRef(items.map(x => x.uid)) : ''}\n\n【待修改条目】\n${JSON.stringify(payload)}`);
+        if (a.book !== S.book) {
+          a.results = []; a.failed = [];
+          a.status = '已切换世界书，重试已中止';
+          a.busy = false; renderAI();
+          return;
+        }
         for (const o of out) {
-          const e = items.find(x => x.uid === +o?.uid); if (!e) continue;
+          const e = items.find(x => String(x.uid) === String(o?.uid)); if (!e) continue;
           const ch = {};
           if (f.includes('name') && o.name != null && String(o.name) !== A.name(e)) ch.name = String(o.name);
           if (f.includes('keys') && o.keys != null && norm.keys(o.keys).join('\n') !== A.keys(e).join('\n')) ch.keys = norm.keys(o.keys);
@@ -936,7 +987,7 @@ ${GUIDE}
         succeeded += 1;
       } catch (err) {
         batch.error = err.message || String(err);
-        logAI.warn('AI 失败批次重试仍失败', { uids: batch.uids, error: err });
+        logAI.warn('AI 失败批次重试仍失败', { uids: batch.uids, error: errMeta(err) });
       }
     }
     a.status = a.failed.length ? `重试完成：${succeeded} 批成功，${a.failed.length} 批仍失败` : `重试完成：${succeeded} 批成功`;
@@ -948,7 +999,7 @@ ${GUIDE}
     if (!ok.length) return toast.warning('没有选中任何建议');
     const pick = (r, key) => (r.accept ? r.accept[key] !== false : true);
     const edits = ok.filter(r => r.uid != null).map(r => {
-      const e = S.entries.find(x => x.uid === r.uid);
+      const e = S.entries.find(x => String(x.uid) === String(r.uid));
       if (!e) return null;
       const ch = {};
       if (pick(r, 'name') && r.ch.name !== undefined) ch.name = r.ch.name;
@@ -987,7 +1038,10 @@ ${GUIDE}
    * data-g 决定勾选写回哪个结果数组，避免审查结果污染 S.ai.results。
    */
   function card(r, i, group = 'ai') {
-    const e = r.uid != null ? S.entries.find(x => x.uid === r.uid) : null, d = r.ch || r.data;
+    const sameBook = group === 'audit'
+      ? (S.audit.report?.meta?.book === S.book)
+      : (!S.ai.book || S.ai.book === S.book);
+    const e = sameBook && r.uid != null ? S.entries.find(x => String(x.uid) === String(r.uid)) : null, d = r.ch || r.data;
     const acc = r.accept || (r.accept = { name: true, keys: true, content: true });
     const fieldBox = (field, label, inner) => `<div class="wbe-ff"><label class="wbe-ln wbe-ffhead"><input type="checkbox" class="nvui-checkbox aokf" data-i="${i}" data-g="${group}" data-f="${field}" ${acc[field] !== false ? 'checked' : ''}> 采纳「${label}」</label>${inner}</div>`;
     let body = '';
@@ -1107,7 +1161,7 @@ ${GUIDE}
         return true;
       }
     } catch (err) {
-      log.warn('剪贴板写入被拒绝，回退 execCommand', err);
+      log.warn('剪贴板写入被拒绝，回退 execCommand', { error: errMeta(err) });
     }
     try {
       const area = D.createElement('textarea');
@@ -1122,20 +1176,22 @@ ${GUIDE}
       area.remove();
       return ok;
     } catch (err) {
-      log.error('复制日志失败', err);
+      log.error('复制日志失败', { error: errMeta(err) });
       return false;
     }
   }
 
-  function downloadLogs(text) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  function downloadBlob(blob, filename) {
     const url = W.URL.createObjectURL(blob);
     const a = D.createElement('a');
     a.href = url;
-    a.download = `st-worldbook-editor-log-${stamp}.txt`;
+    a.download = filename;
     a.click();
     setTimeout(() => { try { W.URL.revokeObjectURL(url); } catch { /* 忽略 */ } }, 1000);
+  }
+  function downloadLogs(text) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), `st-worldbook-editor-log-${stamp}.txt`);
   }
 
   function renderLogs() {
@@ -1176,8 +1232,8 @@ ${GUIDE}
           ${row('接口地址', `<input class="nvui-input is-path" name="s_apiurl" value="${esc(c.apiurl)}" placeholder="https://api.openai.com/v1">`)}
           ${row('API Key', `<input class="nvui-input is-path" name="s_key" type="password" autocomplete="off" value="${esc(c.key)}" placeholder="sk-…">`)}
           ${row('模型', `<input class="nvui-input is-path" name="s_model" list="wbe-models" value="${esc(c.model)}" placeholder="例如 gpt-4o-mini"><datalist id="wbe-models">${S.models.map(m => `<option value="${esc(m)}">`).join('')}</datalist>`)}
-          ${row('温度', `<input class="nvui-input is-number" name="s_temp" type="number" step="0.1" min="0" max="2" value="${c.temp}">`)}
-          ${row('最大输出 tokens', `<input class="nvui-input is-number" name="s_max" type="number" step="256" min="256" value="${c.maxTokens}">`)}
+          ${row('温度', `<input class="nvui-input is-number" name="s_temp" type="number" step="0.1" min="0" max="2" value="${esc(c.temp)}">`)}
+          ${row('最大输出 tokens', `<input class="nvui-input is-number" name="s_max" type="number" step="256" min="256" value="${esc(c.maxTokens)}">`)}
           <div class="wbe-bar"><button type="button" class="nvui-btn is-ghost" data-a="setmodels">拉取模型列表</button><button type="button" class="nvui-btn is-secondary" data-a="settest">测试连接</button><span id="wbe-setmsg" class="nvui-hint"></span></div>
         </div></div>
       </div>
@@ -1528,9 +1584,8 @@ ${GUIDE}
       ${ok.length ? `<div class="wbe-bar"><button type="button" class="nvui-btn is-primary" data-a="auditapply">应用修复（${ok.length} 项 / ${auditFieldCount(ok)} 字段）</button><button type="button" class="nvui-btn is-ghost" data-a="auditdropfix">放弃修复</button><span class="nvui-hint">应用前自动存快照，可用「撤销」回退</span></div>${fix.results.map((result, index) => card(result, index, 'audit')).join('')}` : ''}
     </div>`;
   }
-  function auditConflictHTML(conflict) {
+  function auditConflictHTML(conflict, stale = auditStaleInfo().stale) {
     const a = S.audit;
-    const stale = auditStaleInfo().stale;
     const checked = a.selected.has(String(conflict.id));
     const badge = AUDIT_SEVERITY_CLASS[conflict.severity] || 'is-warn';
     const jump = conflict.sources.filter(source => source.uidValid).slice(0, 1)
@@ -1595,7 +1650,7 @@ ${GUIDE}
       ${fixBar}
       ${multiDraft}
       ${auditFixResultHTML()}
-      ${report.conflicts.map(auditConflictHTML).join('')}
+      ${report.conflicts.map(conflict => auditConflictHTML(conflict, stale.stale)).join('')}
       ${wording}
       ${pending}
     </div>`);
@@ -1604,13 +1659,15 @@ ${GUIDE}
     const a = S.audit;
     if (a.busy) return;
     if (!S.book) return toast.warning('请先选择或新建世界书');
+    // 快照来源世界书：审查分批期间切书后必须丢弃结果，不得挂到新书名下
+    const auditBook = S.book;
     const targets = auditScopeEntries();
     if (!targets.length) return toast.warning(a.scope === 'sel' ? '请先在条目页勾选要审查的条目' : '没有可审查的条目');
     if (!String(a.prompt || '').trim()) return toast.warning('请先写下审查规则（可保留默认模板）');
     let character = null;
     if (a.withChar && typeof runtime.getCharacterContext === 'function') {
       try { character = runtime.getCharacterContext(); } catch (err) {
-        logAI.warn('读取角色卡上下文失败，本次只审查世界书内部一致性', err);
+        logAI.warn('读取角色卡上下文失败，本次只审查世界书内部一致性', { error: errMeta(err) });
       }
     }
     if (a.withChar && !character) toast.info('没有读取到角色卡，本次只审查世界书内部一致性');
@@ -1630,7 +1687,7 @@ ${GUIDE}
       const raw = await askJSON(
         AUDIT_SYSTEM,
         buildAuditUser({
-          book: S.book,
+          book: auditBook,
           entries: batchEntries,
           character,
           requirement: a.prompt,
@@ -1650,7 +1707,7 @@ ${GUIDE}
         },
       );
       return normalizeAuditReport(raw, {
-        book: S.book, entries: targets, scope: a.scope, batches: batchTotal,
+        book: auditBook, entries: targets, scope: a.scope, batches: batchTotal,
         degraded, charIncluded: !!character, at: Date.now(),
       });
     }
@@ -1680,7 +1737,7 @@ ${GUIDE}
     }
 
     try {
-      for (let i = 0; i < batches.length && !a.cancel; i++) {
+      for (let i = 0; i < batches.length && !a.cancel && auditBook === S.book; i++) {
         a.status = batches.length > 1 ? `审查中 ${i + 1}/${batches.length}…` : '审查中…';
         renderAudit();
         try {
@@ -1690,22 +1747,27 @@ ${GUIDE}
           if (outcome.parts.some(part => part.meta.degraded)) degraded = true;
         } catch (err) {
           failed += 1;
-          logAI.warn('审查批次失败', { batch: i + 1, total: batches.length, error: err });
+          logAI.warn('审查批次失败', { batch: i + 1, total: batches.length, error: errMeta(err) });
           if (batches.length === 1) throw err;
         }
       }
-      // 只要有一批成功（哪怕 0 冲突）就出报告；只有全部条目都无法送审才整份失败
-      if (!parts.length) throw new Error(skipped.length
-        ? `全部 ${skipped.length} 条都被上游内容审核拦截，未生成报告`
-        : `${failed || batches.length} 批审查全部失败，请查看诊断日志`);
-      // 取消发生在第一批完成前：不要用空报告冒充「未发现矛盾」
+      // 取消发生在第一批完成前：不要用空报告冒充「未发现矛盾」；切书后的结果一律丢弃
       if (a.cancel && !parts.length) {
         a.report = null;
         a.meta = null;
         a.status = '已取消审查（未生成报告）';
+      } else if (auditBook !== S.book) {
+        a.report = null;
+        a.meta = null;
+        a.status = '已切换世界书，本次审查结果已丢弃';
+      } else if (!parts.length) {
+        // 只要有一批成功（哪怕 0 冲突）就出报告；只有全部条目都无法送审才整份失败
+        throw new Error(skipped.length
+          ? `全部 ${skipped.length} 条都被上游内容审核拦截，未生成报告`
+          : `${failed || batches.length} 批审查全部失败，请查看诊断日志`);
       } else {
         const report = mergeAuditReports(parts, {
-          book: S.book, entries: targets, scope: a.scope, batches: batches.length,
+          book: auditBook, entries: targets, scope: a.scope, batches: batches.length,
           degraded, charIncluded: !!character, at: Date.now(),
         });
         a.report = report;
@@ -1729,7 +1791,7 @@ ${GUIDE}
         });
       }
     } catch (err) {
-      logAI.error('AI 审查失败', { batches: batches.length, error: err });
+      logAI.error('AI 审查失败', { batches: batches.length, error: errMeta(err) });
       a.status = '';
       toast.error('审查失败：' + (err.message || err));
     }
@@ -1765,7 +1827,7 @@ ${GUIDE}
   }
   async function runAuditFix() {
     const a = S.audit, draft = a.fixDraft;
-    if (!draft || !draft.ids.length) return;
+    if (a.fixing || !draft || !draft.ids.length) return;
     const stale = auditStaleInfo();
     if (stale.stale) return toast.error('审查结果已失效，不能修复：' + stale.reason);
     const conflicts = a.report.conflicts.filter(conflict => draft.ids.includes(String(conflict.id)));
@@ -1774,10 +1836,12 @@ ${GUIDE}
     let character = null;
     if (a.report.meta.charIncluded && typeof runtime.getCharacterContext === 'function') {
       try { character = runtime.getCharacterContext(); } catch (err) {
-        logAI.warn('读取角色卡上下文失败，修复请求不附角色卡', err);
+        logAI.warn('读取角色卡上下文失败，修复请求不附角色卡', { error: errMeta(err) });
       }
     }
-    a.fix = { ids: draft.ids.slice(), direction: draft.direction, results: [], status: '生成修复建议…', book: S.book, failed: 0 };
+    const fixBook = S.book;
+    a.fixing = true;
+    a.fix = { ids: draft.ids.slice(), direction: draft.direction, results: [], status: '生成修复建议…', book: fixBook, failed: 0 };
     a.fixDraft = null;
     a.status = '修复生成中…';
     renderAudit();
@@ -1785,6 +1849,14 @@ ${GUIDE}
     const results = [];
     let failed = 0;
     for (let i = 0; i < conflicts.length; i++) {
+      // 中途放弃修复或切书时立即停止，避免向已清空的 a.fix 写结果
+      if (!a.fix || fixBook !== S.book) {
+        a.fix = null;
+        a.status = fixBook !== S.book ? '已切换世界书，修复已取消' : '';
+        a.fixing = false;
+        renderAudit();
+        return;
+      }
       const conflict = conflicts[i];
       a.fix.status = conflicts.length > 1 ? `生成修复建议 ${i + 1}/${conflicts.length}…` : '生成修复建议…';
       renderAudit();
@@ -1801,7 +1873,7 @@ ${GUIDE}
           }),
         );
         for (const item of out) {
-          const entry = S.entries.find(candidate => candidate.uid === +item?.uid);
+          const entry = S.entries.find(candidate => String(candidate.uid) === String(item?.uid));
           if (!entry) continue;
           const ch = {};
           if (item.name != null && String(item.name) !== A.name(entry)) ch.name = String(item.name);
@@ -1811,14 +1883,15 @@ ${GUIDE}
         }
       } catch (err) {
         failed += 1;
-        logAI.warn('单项修复失败', { conflictId: conflict.id, error: err });
+        logAI.warn('单项修复失败', { conflictId: conflict.id, error: errMeta(err) });
         if (conflicts.length === 1) {
-          a.fix = null; a.status = ''; a.fixDraft = null;
+          a.fix = null; a.status = ''; a.fixDraft = null; a.fixing = false;
           renderAudit();
           return toast.error('修复生成失败：' + (err.message || err));
         }
       }
     }
+    if (!a.fix) { a.fixing = false; return; }
     a.fix.results = results;
     a.fix.failed = failed;
     a.fix.status = results.length
@@ -1826,6 +1899,7 @@ ${GUIDE}
       : '模型未返回可应用的条目修改';
     if (failed) a.fix.status += `；${failed} 项修复失败`;
     a.status = results.length ? '修复建议待确认（不会自动写入）' : '';
+    a.fixing = false;
     renderAudit();
   }
   async function applyAuditFix() {
@@ -1838,7 +1912,7 @@ ${GUIDE}
     if (!ok.length) return toast.warning('没有选中任何修复建议');
     const pick = (result, key) => (result.accept ? result.accept[key] !== false : true);
     const edits = ok.map(result => {
-      const entry = S.entries.find(candidate => candidate.uid === result.uid);
+      const entry = S.entries.find(candidate => String(candidate.uid) === String(result.uid));
       if (!entry) return null;
       const ch = {};
       if (pick(result, 'name') && result.ch.name !== undefined) ch.name = result.ch.name;
@@ -1855,7 +1929,7 @@ ${GUIDE}
     }
     const outsiders = edits.filter(edit => !allowed.has(String(edit.uid)));
     if (outsiders.length) {
-      const names = outsiders.map(edit => A.name(S.entries.find(entry => entry.uid === edit.uid)) || String(edit.uid)).join('、');
+      const names = outsiders.map(edit => A.name(S.entries.find(entry => String(entry.uid) === String(edit.uid))) || String(edit.uid)).join('、');
       if (!(await confirmInline(`修复建议包含报告项以外的条目（${names}）。这属于跨条目连锁修改，是否继续？`))) return;
     }
     await act(`已应用 ${edits.length} 项修复`, () => apiSetEntries(S.book, edits));
@@ -1929,11 +2003,12 @@ ${GUIDE}
   const canDrag = () => S.sort === 'order' || (S.sort === 'idx' && S.entries.some(e => typeof getIdx(e) === 'number'));
   async function commitMove(src, tgt, after) {
     if (src == null || src === tgt) return;
+    if (S.dirty && !guard()) return;
     if (!canDrag()) return toast.info('请先把排序切换到「显示顺序」或「按 order」');
-    const vis = visible().map(e => e.uid), E = u => S.entries.find(e => e.uid === u), ups = [];
-    if (!vis.includes(src) || !vis.includes(tgt)) return;
-    vis.splice(vis.indexOf(src), 1);
-    vis.splice(vis.indexOf(tgt) + (after ? 1 : 0), 0, src);
+    const vis = visible().map(e => String(e.uid)), E = u => S.entries.find(e => String(e.uid) === String(u)), ups = [];
+    if (!vis.includes(String(src)) || !vis.includes(String(tgt))) return;
+    vis.splice(vis.indexOf(String(src)), 1);
+    vis.splice(vis.indexOf(String(tgt)) + (after ? 1 : 0), 0, String(src));
     if (S.sort === 'order') {
       const ents = vis.map(E), vals = ents.map(e => A.order(e)), distinct = new Set(vals).size === vals.length;
       const maxVal = vals.length ? Math.max(...vals, 0) : 100;
@@ -1941,7 +2016,7 @@ ${GUIDE}
       ents.forEach((e, k) => { if (A.order(e) !== slots[k]) ups.push(patch(e, { order: slots[k] })); });
     } else {
       const vs = new Set(vis), it = vis[Symbol.iterator](), all = [...S.entries].sort((a, b) => (getIdx(a) ?? 0) - (getIdx(b) ?? 0));
-      all.map(e => (vs.has(e.uid) ? E(it.next().value) : e)).forEach((e, k) => {
+      all.map(e => (vs.has(String(e.uid)) ? E(it.next().value) : e)).forEach((e, k) => {
         if (getIdx(e) !== k) {
           const up = { uid: e.uid };
           if ('display_index' in e || !('displayIndex' in e)) up.display_index = k;
@@ -2025,7 +2100,7 @@ ${GUIDE}
   function renderTop() {
     const bookOpts = S.books.map(b => `<option value="${esc(b)}" ${b === S.book ? 'selected' : ''}>${esc(b)}</option>`).join('') || '<option value="">（还没有世界书）</option>';
     $('#wbe-book', root).html(bookOpts).val(S.book);
-    $('#wbe-bpos', root).html(Object.entries(POS).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''));
+    $('#wbe-bpos', root).html(Object.entries(POS).map(([k, v]) => `<option value="${k}" ${S.tool.bpos === k ? 'selected' : ''}>${v}</option>`).join('')).val(S.tool.bpos);
     const groups = allGroups();
     const gOpts = `<option value="all">全部分组</option><option value="__ungrouped__">未分组</option>` + groups.map(g => `<option value="${esc(g)}" ${g === S.groupFlt ? 'selected' : ''}>${esc(g)}</option>`).join('');
     $('#wbe-gflt', root).html(gOpts).val(S.groupFlt || 'all');
@@ -2096,12 +2171,12 @@ ${GUIDE}
     $('#wbe-items', root).html(v.slice(0, S.limit).map(e => {
       const t = A.type(e), on2 = A.enabled(e), g = A.group(e);
       return `<div class="wbe-row ${(TYPE[t] || [])[1] || ''}${String(e.uid) === String(S.sel) ? ' on' : ''}${on2 ? '' : ' off'}" data-uid="${esc(e.uid)}">
-        ${drag ? `<span class="wbe-grip" title="按住拖动排序">${ico('fa-grip-vertical')}</span>` : ''}<input type="checkbox" class="nvui-checkbox wbe-chk" ${S.checked.has(e.uid) ? 'checked' : ''} aria-label="选择条目">
+        ${drag ? `<span class="wbe-grip" title="按住拖动排序">${ico('fa-grip-vertical')}</span>` : ''}<input type="checkbox" class="nvui-checkbox wbe-chk" ${S.checked.has(String(e.uid)) ? 'checked' : ''} aria-label="选择条目">
         <div class="wbe-mid">
           <div class="wbe-nm">${esc(A.name(e) || '（无标题）')} ${g ? `<span class="nvui-badge">${esc(g)}</span>` : ''}</div>
           <div class="wbe-sub">${t === 'constant' ? '常驻' : esc(A.keys(e).join(', ') || '无主词')}${A.keysSec(e).length ? ` <span class="nvui-muted">+次要词(${A.keysSec(e).length})</span>` : ''}</div>
         </div>
-        <span class="wbe-meta">${tokE(e)}t · #${A.order(e)}${A.prob(e) < 100 ? ` · <span class="wbe-meta-warn">${A.prob(e)}%</span>` : ''}</span>
+        <span class="wbe-meta">${tokE(e)}t · #${esc(A.order(e))}${A.prob(e) < 100 ? ` · <span class="wbe-meta-warn">${esc(A.prob(e))}%</span>` : ''}</span>
         <label class="nvui-switch-row wbe-rowsw" title="启用 / 禁用"><input type="checkbox" class="wbe-sw" ${on2 ? 'checked' : ''}><span class="nvui-sr-only">启用 / 禁用</span></label></div>`;
     }).join('') + (v.length > S.limit ? `<button type="button" class="nvui-btn is-sm is-ghost wbe-more" data-a="more">显示更多（还有 ${v.length - S.limit} 条）</button>` : '') || `<div class="nvui-empty">${S.book ? '没有符合筛选条件的条目：点上方「条目」按钮新建，或到 AI 标签页生成。' : '先在上方新建一本世界书。'}</div>`);
   }
@@ -2153,9 +2228,9 @@ ${GUIDE}
         </div>
         <div class="wbe-grid4">
           ${field('位置', `<select class="nvui-input" name="pos">${opts.map(([k, v]) => `<option value="${esc(k)}" ${pos === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`)}
-          ${field('深度', `<input class="nvui-input" name="depth" type="number" value="${A.depth(e)}">`)}
-          ${field('顺序', `<input class="nvui-input" name="order" type="number" value="${A.order(e)}">`)}
-          ${field('概率 %', `<input class="nvui-input" name="prob" type="number" min="0" max="100" value="${A.prob(e)}">`)}
+          ${field('深度', `<input class="nvui-input" name="depth" type="number" value="${esc(A.depth(e))}">`)}
+          ${field('顺序', `<input class="nvui-input" name="order" type="number" value="${esc(A.order(e))}">`)}
+          ${field('概率 %', `<input class="nvui-input" name="prob" type="number" min="0" max="100" value="${esc(A.prob(e))}">`)}
         </div>
         <div id="wbe-recomout"></div>
       </div>
@@ -2737,7 +2812,7 @@ ${GUIDE}
     const list = $('#wbe-items', root)[0];
     if (!list) return;
     list.querySelectorAll('.wbe-row.on').forEach(r => r.classList.remove('on'));
-    const newRow = list.querySelector(`.wbe-row[data-uid="${uid}"]`);
+    const newRow = [...list.querySelectorAll('.wbe-row')].find(r => String(r.dataset.uid) === String(uid));
     if (newRow) newRow.classList.add('on');
   }
   /**
@@ -2757,7 +2832,7 @@ ${GUIDE}
     try {
       return panel.adoptAccordions(host);
     } catch (err) {
-      log.warn('接管折叠条失败', err);
+      log.warn('接管折叠条失败', { error: errMeta(err) });
       return 0;
     }
   }
@@ -2793,7 +2868,7 @@ ${GUIDE}
     }
   }
   function select(uid) {
-    if (uid !== S.sel && !guard()) return;
+    if (String(uid) !== String(S.sel) && !guard()) return;
     S.sel = uid; S.dirty = false;
     $('#wbe-md', root).addClass('show-edit');
     updateRowSelection(uid);
@@ -2892,18 +2967,16 @@ ${GUIDE}
         if (jbHost) { jbHost.innerHTML = jbHTML(); adoptAccordions(jbHost); refreshJbSum(); syncJbPresetUi(); }
         logSet.info('已清理编辑器配置与 API Key');
         toast.success('已清理编辑器配置与 API Key');
-      } catch (err) { logSet.error('清理编辑器配置失败', err); toast.error('清理失败：' + (err.message || err)); }
+      } catch (err) { logSet.error('清理编辑器配置失败', { error: errMeta(err) }); toast.error('清理失败：' + (err.message || err)); }
     },
     /** G15：导出配置备份（预设 / 破限预设 / 文风，不含密钥）。 */
     cfgdownload() {
       try {
         const bundle = buildConfigBundle(CFG);
-        const a = D.createElement('a');
-        a.href = W.URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
-        a.download = 'st-worldbook-editor-config.json'; a.click();
+        downloadBlob(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }), 'st-worldbook-editor-config.json');
         $('#wbe-cfgmsg', root).text(`已导出：${bundle.presets.length} 个指令预设 / ${bundle.jbCustomPresets.length} 个破限预设`);
         logSet.info('导出配置备份', { presets: bundle.presets.length, presetsJb: bundle.jbCustomPresets.length });
-      } catch (err) { logSet.error('导出配置备份失败', err); toast.error('导出失败：' + (err.message || err)); }
+      } catch (err) { logSet.error('导出配置备份失败', { error: errMeta(err) }); toast.error('导出失败：' + (err.message || err)); }
     },
     /** G15：导入配置备份；先校验再内联确认，确认后才覆盖配置。 */
     cfgimport() {
@@ -2931,7 +3004,7 @@ ${GUIDE}
           $('#wbe-cfgmsg', root).text(`已导入：${presets.length} 个指令预设 / ${jbCustomPresets.length} 个破限预设${result.skipped ? `（跳过 ${result.skipped} 条坏数据）` : ''}`);
           toast.success('配置备份已导入');
           logSet.info('导入配置备份', { presets: presets.length, presetsJb: jbCustomPresets.length, skipped: result.skipped });
-        } catch (err) { logSet.error('导入配置备份失败', err); toast.error('导入失败：' + (err.message || err)); }
+        } catch (err) { logSet.error('导入配置备份失败', { error: errMeta(err) }); toast.error('导入失败：' + (err.message || err)); }
       }).trigger('click');
     },
     async logcopy() {
@@ -2945,7 +3018,7 @@ ${GUIDE}
         downloadLogs(log.exportText({ env: logEnv() }));
         toast.success('日志文件已开始下载');
       } catch (err) {
-        log.error('导出日志文件失败', err);
+        log.error('导出日志文件失败', { error: errMeta(err) });
         toast.error('下载日志失败：' + (err.message || err));
       }
     },
@@ -2966,11 +3039,12 @@ ${GUIDE}
     more() { S.limit += 300; renderList(); },
     goto(el) {
       if (!guard()) return;
-      const uid = +el.data('u');
-      if (!S.entries.some(e => String(e.uid) === String(uid))) {
+      const key = String(el.attr('data-u'));
+      const target = S.entries.find(e => String(e.uid) === key);
+      if (!target) {
         return toast.warning('该条目不存在（可能已删除或切换了世界书）');
       }
-      goEdit(uid); renderList();
+      goEdit(target.uid); renderList();
     },
     async setmodels() {
       const base = CFG.apiurl.replace(/\/+$/, ''); if (!base) return toast.warning('先填写接口地址');
@@ -2982,12 +3056,12 @@ ${GUIDE}
         const j = await r.json(); S.models = (j.data || j.models || []).map(m => m.id || m.name || m).filter(Boolean).sort();
         $('#wbe-models', root).html(S.models.map(m => `<option value="${esc(m)}">`).join(''));
         toast.success(`拉取到 ${S.models.length} 个模型`);
-      } catch (err) { logSet.warn('拉取模型列表失败', { base, error: err }); toast.error('拉取失败（可能被跨域限制），请手动输入模型名'); }
+      } catch (err) { logSet.warn('拉取模型列表失败', { base, error: errMeta(err) }); toast.error('拉取失败（可能被跨域限制），请手动输入模型名'); }
     },
     async settest() {
       const m = $('#wbe-setmsg', root).text('测试中…');
       try { const t0 = Date.now(), r = await ask('你是测试助手。', '只回复：OK'); m.text(`成功（${Date.now() - t0}ms）：${String(r).slice(0, 40)}`); logAI.info('AI 连接测试成功', { ms: Date.now() - t0 }); }
-      catch (err) { logAI.error('AI 连接测试失败', err); m.text('失败：' + (err.message || err)); }
+      catch (err) { logAI.error('AI 连接测试失败', { error: errMeta(err) }); m.text('失败：' + (err.message || err)); }
     },
     tfind() { const h = findHits(); $('#wbe-tmsg', root).text(h.length ? `命中 ${h.length} 个条目：` + h.slice(0, 6).map(x => A.name(x.e)).join('、') + (h.length > 6 ? '…' : '') : '没有命中'); $('#wbe-tsum', root).text(h.length ? `命中 ${h.length} 条` : ''); },
     async treplace() {
@@ -2995,25 +3069,27 @@ ${GUIDE}
       if (confirm(`将修改 ${h.length} 个条目（可撤销），继续？`)) await act(`已替换 ${h.length} 个条目`, () => apiSetEntries(S.book, h.map(x => patch(x.e, x.ch))));
     },
     async aikeys(el) {
-      const c = $('[name=content]', root).val(), box = $('.wbe-mainchips', root);
+      const c = $('[name=content]', root).val(), box = $('.wbe-mainchips', root), token = formToken();
       if (!c.trim()) return toast.warning('内容为空');
       const old = el.html();
       el.prop('disabled', true).html('<span class="nvui-spinner" aria-hidden="true"></span> 生成中…');
       try {
         const have = $('.wbe-mainchips .nvui-chip', root).map((_, x) => $(x).attr('data-k')).get().join('、') || '无';
         const r = await askJSON(`你是资深的 SillyTavern 世界书编辑。\n${GUIDE}\n\n任务：根据条目内容给出 5–10 个触发关键词（含别称、简称、常见称呼；中文以 2–6 字为宜）。只输出 JSON 对象，格式为 {"keys":["关键词1","关键词2"]}，不要解释。`, `【标题】${$('[name=name]', root).val()}\n【已有关键词（不要重复）】${have}\n【内容】${c}`);
+        if (token !== formToken()) return toast.warning('已切换条目，关键词建议已丢弃');
         addChips(box, norm.keys(r[0]?.keys).join(',')); setDirty(true);
       } catch (err) { toast.error('生成失败：' + (err.message || err)); }
-      el.prop('disabled', false).html(old);
+      finally { el.prop('disabled', false).html(old); }
     },
     async aisec(el) {
-      const c = $('[name=content]', root).val(), name = $('[name=name]', root).val();
+      const c = $('[name=content]', root).val(), name = $('[name=name]', root).val(), token = formToken();
       const mainKeys = $('.wbe-mainchips .nvui-chip', root).map((_, x) => $(x).attr('data-k')).get().join('、') || '无';
       if (!c.trim()) return toast.warning('内容为空');
       const old = el.html();
       el.prop('disabled', true).html('<span class="nvui-spinner" aria-hidden="true"></span> 搭配中…');
       try {
         const r = await askJSON(SECONDARY_SYS, `【标题】${name}\n【主触发词】${mainKeys}\n【条目正文】\n${c}`);
+        if (token !== formToken()) return toast.warning('已切换条目，次要词建议已丢弃');
         const res = Array.isArray(r) ? r[0] : r;
         if (res && res.keysSec?.length) {
           addChips($('.wbe-secchips', root), norm.keys(res.keysSec).join(','));
@@ -3024,17 +3100,18 @@ ${GUIDE}
           toast.info('AI 未建议补充次要关键词');
         }
       } catch (err) { toast.error('次要词生成失败：' + (err.message || err)); }
-      el.prop('disabled', false).html(old);
+      finally { el.prop('disabled', false).html(old); }
     },
     async airecom(el) {
-      const c = $('[name=content]', root).val(), name = $('[name=name]', root).val();
+      const c = $('[name=content]', root).val(), name = $('[name=name]', root).val(), token = formToken();
       if (!c.trim()) return toast.warning('内容为空');
       const out = $('#wbe-recomout', root).html('<p class="nvui-hint"><span class="nvui-spinner" aria-hidden="true"></span> AI 分析注入拓扑中…</p>');
       try {
         const r = await askJSON(TOPOLOGY_SYS, `【标题】${name}\n【条目正文】\n${c}`);
+        if (token !== formToken()) return toast.warning('已切换条目，位置推荐已丢弃');
         const res = Array.isArray(r) ? r[0] : r;
         if (res && res.pos) {
-          S.lastRecom = res;
+          S.lastRecom = { ...res, book: S.book, uid: S.sel };
           out.html(`<div class="wbe-card wbe-card-accent wbe-mt-1">
             <div class="wbe-ln"><b>推荐位置：</b><span class="nvui-badge is-accent">${esc(POS[res.pos] || res.pos)}</span> · 深度：<b>${esc(res.depth ?? 0)}</b> · 顺序：<b>#${esc(res.order ?? 100)}</b></div>
             <div class="nvui-hint wbe-my-1">${esc(res.reason || '根据内容特征智能推荐')}</div>
@@ -3047,6 +3124,7 @@ ${GUIDE}
     },
     applyrecom() {
       const r = S.lastRecom; if (!r) return;
+      if (r.book !== S.book || String(r.uid) !== String(S.sel)) return toast.warning('已切换条目，推荐属于其它条目，不能采纳');
       if (r.pos) $('[name=pos]', root).val(r.pos);
       if (r.depth != null) $('[name=depth]', root).val(r.depth);
       if (r.order != null) $('[name=order]', root).val(r.order);
@@ -3057,12 +3135,14 @@ ${GUIDE}
     droprecom() { $('#wbe-recomout', root).html(''); },
     async aiconflict(el) {
       if (!S.entries.length) return toast.warning('世界书没有条目');
+      const srcBook = S.book, checkedCount = S.checked.size, baseline = Math.min(S.entries.length, 150);
       const st = $('#wbe-cf-status', root).text('AI 深度审查中，请稍候…');
       el.prop('disabled', true);
       try {
         const brief = S.entries.slice(0, 150).map(e => `[UID:${e.uid}]《${A.name(e)}》: ${(e.content || '').slice(0, 180)}`).join('\n---\n');
         const targetUids = S.checked.size ? [...S.checked] : S.entries.slice(0, 30).map(e => e.uid);
-        const targetData = S.entries.filter(e => targetUids.includes(e.uid)).map(e => `【待检条目 UID:${e.uid} 《${A.name(e)}》】\n${e.content}`).join('\n\n');
+        const targetKeys = new Set(targetUids.map(String));
+        const targetData = S.entries.filter(e => targetKeys.has(String(e.uid))).map(e => `【待检条目 UID:${e.uid} 《${A.name(e)}》】\n${e.content}`).join('\n\n');
         const r = await askJSON(CONFLICT_SYS, `【世界书基准概览】\n${brief}\n\n【重点检测目标】\n${targetData}\n\n请检测重点目标与基准概览之间是否存在逻辑硬伤与事实冲突：`, {
           // 容错：模型无视 JSON 契约改输出 Markdown 表格时，降级解析成同构冲突对象
           recover(rawText) {
@@ -3072,17 +3152,19 @@ ${GUIDE}
             return rows;
           },
         });
+        // 请求期间切书则丢弃旧书结论，避免报告挂到新书名下
+        if (srcBook !== S.book) return toast.warning('已切换世界书，本次冲突审查结果已丢弃');
         S.tool.aiConflicts = Array.isArray(r) ? r : [r];
         // G01：记录报告来源与检查范围（切书后 loadEntries 会据此清空报告）
         S.tool.conflictSrc = {
-          book: S.book,
-          checked: S.checked.size,
+          book: srcBook,
+          checked: checkedCount,
           scanned: targetUids.length,
-          baseline: Math.min(S.entries.length, 150),
+          baseline,
         };
         st.text(S.tool.aiConflicts.length ? `发现 ${S.tool.aiConflicts.length} 处潜在矛盾` : '未发现明显冲突');
         renderConflicts();
-      } catch (err) { logAI.error('AI 冲突审查失败', { error: err }); st.text(''); toast.error('审查失败：' + (err.message || err)); }
+      } catch (err) { logAI.error('AI 冲突审查失败', { error: errMeta(err) }); st.text(''); toast.error('审查失败：' + (err.message || err)); }
       el.prop('disabled', false);
     },
     // —— AI 审查（只读）与快速修复 ——
@@ -3133,8 +3215,8 @@ ${GUIDE}
         out.html(`<div class="wbe-card"><div class="wbe-diff">${diff(src, S.selRes.text)}</div><div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="selrep">替换${has ? '选区' : '全文'}</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="selins">追加到后面</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="seldrop">放弃</button></div></div>`);
       } catch (err) { out.html(''); toast.error('AI 调用失败：' + (err.message || err)); }
     },
-    selrep() { const r = S.selRes, ta = $('[name=content]', root)[0]; if (!r || !ta || r.book !== S.book || r.uid !== S.sel) return; ta.value = r.has ? ta.value.slice(0, r.a) + r.text + ta.value.slice(r.b) : r.text; setDirty(true); updTok(); $('#wbe-selout', root).html(''); },
-    selins() { const r = S.selRes, ta = $('[name=content]', root)[0]; if (!r || !ta || r.book !== S.book || r.uid !== S.sel) return; ta.value = r.has ? ta.value.slice(0, r.b) + r.text + ta.value.slice(r.b) : ta.value + '\n' + r.text; setDirty(true); updTok(); $('#wbe-selout', root).html(''); },
+    selrep() { const r = S.selRes, ta = $('[name=content]', root)[0]; if (!r || !ta || r.book !== S.book || String(r.uid) !== String(S.sel)) return; ta.value = r.has ? ta.value.slice(0, r.a) + r.text + ta.value.slice(r.b) : r.text; setDirty(true); updTok(); $('#wbe-selout', root).html(''); },
+    selins() { const r = S.selRes, ta = $('[name=content]', root)[0]; if (!r || !ta || r.book !== S.book || String(r.uid) !== String(S.sel)) return; ta.value = r.has ? ta.value.slice(0, r.b) + r.text + ta.value.slice(r.b) : ta.value + '\n' + r.text; setDirty(true); updTok(); $('#wbe-selout', root).html(''); },
     seldrop() { $('#wbe-selout', root).html(''); },
     aigo: runAI,
     aistop() { S.ai.cancel = true; try { getTH().stopAllGeneration?.(); } catch { /* 忽略 */ } },
@@ -3222,7 +3304,7 @@ ${GUIDE}
         const ms = Math.round(performance.now() - t0);
         out.addClass(err?.refused ? 'is-warn' : 'is-err')
           .text(`${err?.refused ? '被拒' : '失败'}：${askCount} 次调用 / ${ms}ms — ${err?.message || err}`);
-        logAI.warn('破限试跑未通过', { calls: askCount, ms, refused: !!err?.refused, error: err?.message || String(err) });
+        logAI.warn('破限试跑未通过', { calls: askCount, ms, refused: !!err?.refused, error: safeLogText(err?.message || err) });
       }
     },
     jbu() {
@@ -3290,9 +3372,7 @@ ${GUIDE}
       const list = S.checked.size ? picked() : S.entries;
       if (!list.length) return toast.warning('没有可导出的条目');
       const safeName = (S.book || 'lorebook').replace(/[\\/:*?"<>|]/g, '_');
-      const a = D.createElement('a');
-      a.href = W.URL.createObjectURL(new Blob([JSON.stringify(list, null, 2)], { type: 'application/json' }));
-      a.download = `${safeName}.entries.json`; a.click();
+      downloadBlob(new Blob([JSON.stringify(list, null, 2)], { type: 'application/json' }), `${safeName}.entries.json`);
       logIO.info('导出条目（JSON）', { book: S.book || '（未选择）', count: list.length, checked: S.checked.size > 0 });
     },
     exportcsv() {
@@ -3300,9 +3380,7 @@ ${GUIDE}
       const list = S.checked.size ? picked() : S.entries;
       if (!list.length) return toast.warning('没有可导出的条目');
       const safeName = (S.book || 'lorebook').replace(/[\\/:*?"<>|]/g, '_');
-      const a = D.createElement('a');
-      a.href = W.URL.createObjectURL(new Blob([CSV.stringify(list)], { type: 'text/csv;charset=utf-8;' }));
-      a.download = `${safeName}.csv`; a.click();
+      downloadBlob(new Blob([CSV.stringify(list)], { type: 'text/csv;charset=utf-8;' }), `${safeName}.csv`);
       logIO.info('导出条目（CSV）', { book: S.book || '（未选择）', count: list.length, checked: S.checked.size > 0 });
     },
     import() {
@@ -3325,15 +3403,19 @@ ${GUIDE}
           }
           if (!arr.length) throw new Error('未读取到任何有效条目');
           // G08：先进入预览，确认后才写入（追加模式，可撤销）
-          S.importDraft = { file: file.name, items: arr };
+          S.importDraft = { book: S.book, file: file.name, items: arr };
           renderImportPreview();
           logIO.info('导入预览', { book: S.book || '（未选择）', count: arr.length, file: file.name });
-        } catch (err) { logIO.error('读取导入文件失败', err); toast.error('导入失败：' + err.message); }
+        } catch (err) { logIO.error('读取导入文件失败', { error: errMeta(err) }); toast.error('导入失败：' + err.message); }
       }).trigger('click');
     },
     importconfirm() {
       const draft = S.importDraft;
       if (!draft || !draft.items.length || !S.book) return;
+      if (draft.book !== S.book) {
+        S.importDraft = null; renderImportPreview();
+        return toast.warning('已切换世界书，导入预览已失效，请重新选择文件');
+      }
       const items = draft.items;
       S.importDraft = null;
       renderImportPreview();
@@ -3361,10 +3443,11 @@ ${GUIDE}
     async save() {
       if (isSaving) return;
       const e = cur(); if (!e || S.tab !== 'entries' || S.view !== 'edit') return;
-      const c = readForm(); setDirty(false);
+      const c = readForm();
       isSaving = true;
       try {
         await act('已保存', () => apiSetEntries(S.book, [patch(e, c)]));
+        setDirty(false);
         log.debug('条目已保存', { uid: e.uid });
       } finally {
         isSaving = false;
@@ -3385,7 +3468,7 @@ ${GUIDE}
       if (!o || typeof o !== 'object' || Array.isArray(o)) return toast.error('JSON 必须是一个键值对象');
       o.uid = S.sel; setDirty(false); await act('已应用', () => apiSetEntries(S.book, [o]));
     },
-    selall() { const v = visible(), all = v.every(e => S.checked.has(e.uid)); v.forEach(e => (all ? S.checked.delete(e.uid) : S.checked.add(e.uid))); renderList(); },
+    selall() { const v = visible(), all = v.every(e => S.checked.has(String(e.uid))); v.forEach(e => (all ? S.checked.delete(String(e.uid)) : S.checked.add(String(e.uid)))); renderList(); },
     clrsel() { S.checked.clear(); renderList(); },
     on: () => batch({ enabled: true }, '已启用'),
     off: () => batch({ enabled: false }, '已禁用'),
@@ -3398,7 +3481,7 @@ ${GUIDE}
         await batch({ prob: clamped }, `已设置概率为 ${clamped}%`);
       }
     },
-    bpos: () => batch({ pos: $('#wbe-bpos', root).val() }, '已设置位置'),
+    bpos: () => batch({ pos: $('#wbe-bpos', root).val() || S.tool.bpos }, '已设置位置'),
     async bdel() {
       const t = picked();
       if (!t.length) return toast.warning('请先勾选条目');
@@ -3417,7 +3500,7 @@ ${GUIDE}
     // （persist.size=false 只阻止恢复，不阻止 applyClamping 读旧存档）。
     // 启动前清掉旧 size，保留 tab / accordion 记忆；高度完全交给 CSS token 94vh。
     let clearedStaleSize = false;
-    try { clearedStaleSize = runtime.layoutStorage?.forgetSize?.('nvui_state_wbe') === true; } catch (err) { log.warn('清理遗留面板尺寸失败', err); }
+    try { clearedStaleSize = runtime.layoutStorage?.forgetSize?.('nvui_state_wbe') === true; } catch (err) { log.warn('清理遗留面板尺寸失败', { error: errMeta(err) }); }
     if (clearedStaleSize) log.info('已清理遗留的面板像素尺寸，桌面高度交由 CSS 94vh 控制');
     panel = NVUI.createPanel({
       id: 'wbe',
@@ -3568,7 +3651,7 @@ ${GUIDE}
     });
     root.on('click', '.wbe-chk', function (ev) {
       ev.stopPropagation();
-      const u = +$(this).closest('.wbe-row').data('uid');
+      const u = String($(this).closest('.wbe-row').data('uid'));
       this.checked ? S.checked.add(u) : S.checked.delete(u);
       $('#wbe-list', root).toggleClass('has-sel', S.checked.size > 0);
       $('#wbe-selcnt', root).text(`已选 ${S.checked.size} 项`);
@@ -3580,8 +3663,10 @@ ${GUIDE}
       else S.audit.selected.delete(id);
       renderAudit();
     });
+    root.on('change', '#wbe-bpos', function () { S.tool.bpos = $(this).val(); });
     root.on('change', '.wbe-sw', function () {
-      const e = S.entries.find(x => x.uid === +$(this).closest('.wbe-row').data('uid'));
+      if (!guard()) { $(this).prop('checked', !this.checked); return; }
+      const e = S.entries.find(x => String(x.uid) === String($(this).closest('.wbe-row').data('uid')));
       if (e) act('', () => apiSetEntries(S.book, [patch(e, { enabled: !A.enabled(e) })]));
     });
     root.on('click', '.wbe-grip', ev => ev.stopPropagation());
@@ -3648,7 +3733,7 @@ ${GUIDE}
       else if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && S.tab === 'ai' && S.ai.mode === 'audit') { ev.preventDefault(); runAudit(); }
       else if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && S.tab === 'ai') { ev.preventDefault(); runAI(); }
       else if (ev.altKey && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
-        ev.preventDefault(); const v = visible(), n = v[v.findIndex(e => e.uid === S.sel) + (ev.key === 'ArrowDown' ? 1 : -1)]; if (n) ev.shiftKey ? commitMove(S.sel, n.uid, ev.key === 'ArrowDown') : select(n.uid);
+        ev.preventDefault(); const v = visible(), n = v[v.findIndex(e => String(e.uid) === String(S.sel)) + (ev.key === 'ArrowDown' ? 1 : -1)]; if (n) ev.shiftKey ? commitMove(S.sel, n.uid, ev.key === 'ArrowDown') : select(n.uid);
       } else if (ev.altKey && ev.key.toLowerCase() === 'n') { ev.preventDefault(); actions.new(); }
     });
     // G04：浏览器刷新 / 关闭前的未保存拦截（面板内关闭仍由 guard() 负责）
@@ -3667,7 +3752,7 @@ ${GUIDE}
 
   async function open() {
     try { await build(); } catch (err) {
-      log.error('界面构建失败', err);
+      log.error('界面构建失败', { error: errMeta(err) });
       return toast.error('界面加载失败：' + (err.message || err));
     }
     log.info('面板已打开', { book: S.book || '（未选择）', entries: S.entries.length });
@@ -3681,7 +3766,7 @@ ${GUIDE}
     try {
       await loadBooks();
     } catch (err) {
-      log.error('读取世界书失败', err);
+      log.error('读取世界书失败', { error: errMeta(err) });
       toast.error('读取世界书失败：' + (err.message || err));
     } finally {
       isOpenLoading = false;

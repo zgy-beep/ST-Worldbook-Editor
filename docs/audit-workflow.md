@@ -147,7 +147,7 @@
 | `src/audit-prompts.js` | 契约常量、`AUDIT_SYSTEM`、`buildAuditUser` / `buildFixUser`、分批、方向可用性（零 import） |
 | `src/audit-report.js` | 归一 / 校验 / Markdown 降级 / 合并 / 指纹 / 失效判定（只依赖同层契约常量） |
 | `src/runtime.js` | `getCharacterContext()`：角色卡只读快照，超长裁剪并返回 `truncated` |
-| `src/Worldbook-Editor.js` | `S.audit` 状态、工具页入口、报告渲染、修复流程、`ask()` 归一 |
+| `src/Worldbook-Editor.js` | `S.audit` 状态、AI 页「查冲突」模式入口（`#wbe-ai-audit`）、报告渲染、修复流程、`ask()` 归一 |
 
 测试：
 

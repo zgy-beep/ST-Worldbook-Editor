@@ -63,7 +63,7 @@ export const DEFAULT_AUDIT_PROMPT = `逐条比对世界书内部条目之间、�
 【检查维度】把每处疑似矛盾归入以下类型之一：
 1. 专名不一致：同一人物 / 地点 / 组织在不同条目中名称或译名不同。
 2. 时间线冲突：事件先后、年龄、存续时间互相矛盾。
-3. 能力 / 规则冲突：某能力在一处有上限，在另一处无上限或上限不同。
+3. 能力/规则冲突：某能力在一处有上限，在另一处无上限或上限不同。
 4. 关系冲突：两人关系在不同条目中描述不同（如 A 说是兄妹，B 说是主仆）。
 5. 状态冲突：同一对象在一处已死 / 已毁 / 已离场，在另一处仍以在场状态描述。
 6. 条目与卡冲突：世界书内容与角色卡设定或 greeting 中已陈述的事实不符。
@@ -209,7 +209,11 @@ export function batchAuditEntries(entries, budget = AUDIT_BATCH_CHARS) {
 }
 
 function characterBlock(character) {
-  if (!character || (!character.name && !character.description && !character.firstMessage)) return '';
+  if (!character || !(
+    character.name || character.description || character.personality || character.scenario
+    || character.firstMessage || (Array.isArray(character.alternateGreetings) && character.alternateGreetings.some(Boolean))
+  )) return '';
+  const truncated = character.truncated ? '\n（部分角色卡字段因超长已截断，以下不是全文）' : '';
   const lines = ['【角色卡（只读审查来源；本任务不得修改角色卡或 greeting）】'];
   const push = (label, value) => {
     const text = String(value ?? '').trim();
@@ -222,6 +226,7 @@ function characterBlock(character) {
   push('首条 greeting', character.firstMessage);
   const alt = Array.isArray(character.alternateGreetings) ? character.alternateGreetings.filter(Boolean) : [];
   if (alt.length) lines.push(`备选 greeting（${alt.length} 条）：\n- ${alt.map(item => String(item).trim()).join('\n- ')}`);
+  if (truncated) lines.push(truncated);
   return lines.join('\n');
 }
 

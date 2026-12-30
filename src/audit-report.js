@@ -44,6 +44,18 @@ function asList(value) {
   return Array.isArray(value) ? value : [];
 }
 
+/** 白名单别名匹配：先精确，再包含（容忍「致命（硬冲突）」这类模型加注）。 */
+function aliasOf(map, raw) {
+  const key = text(raw).toLowerCase();
+  if (!key) return '';
+  if (map.has(key)) return map.get(key);
+  // 单字别名（高/中/低）只做精确匹配，避免「极高」被包含命中成「致命」
+  for (const [alias, canonical] of map) {
+    if (alias.length >= 2 && key.includes(alias)) return canonical;
+  }
+  return '';
+}
+
 function entryName(entry) {
   return String(entry?.name ?? entry?.comment ?? '').trim();
 }
@@ -80,22 +92,28 @@ export function hashText(value) {
   return hash.toString(16).padStart(8, '0');
 }
 
-/** 记录条目指纹：标题 + 正文，足以发现「审查后被改过」。 */
+/** 记录条目指纹：标题 + 关键词 + 启停 + 正文，覆盖送审时的全部条目视图字段。 */
 export function fingerprintEntries(entries) {
   const out = {};
   for (const entry of asList(entries)) {
     if (!entry || entry.uid === undefined || entry.uid === null) continue;
-    out[String(entry.uid)] = hashText(`${entryName(entry)}\n${entryContent(entry)}`);
+    const enabled = typeof entry.enabled === 'boolean' ? entry.enabled : !entry.disable;
+    out[String(entry.uid)] = hashText(`${entryName(entry)}\n${entryKeys(entry).join(',')}\n${enabled ? 'on' : 'off'}\n${entryContent(entry)}`);
   }
   return out;
+}
+
+/** 只接受数字或纯数字字符串；false / [] / true 等宽松转换不得伪造合法 uid。 */
+function strictUid(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) return Number(raw.trim());
+  return null;
 }
 
 function normalizeSource(source, { uidSet, byUid, warnings }) {
   if (!source || typeof source !== 'object') return null;
   const quote = text(source.quote);
-  const rawUid = source.uid;
-  const numeric = rawUid === null || rawUid === undefined || rawUid === '' ? NaN : Number(rawUid);
-  const uid = Number.isFinite(numeric) ? numeric : null;
+  const uid = strictUid(source.uid);
   const uidValid = uid !== null && uidSet.has(String(uid));
   const entry = uidValid ? byUid.get(String(uid)) : null;
   const name = text(source.name) || (entry ? entryName(entry) : '');
@@ -119,19 +137,20 @@ function normalizeConflict(item, index, { uidSet, byUid, warnings }) {
     warnings.malformed += 1;
     return null;
   }
-  const rawType = text(item.type);
+  // 模型常在「能力 / 规则冲突」里加空格；归一化空白后再匹配白名单
+  const rawType = text(item.type).replace(/\s+/g, '');
   let type = TYPE_ALIASES.get(rawType.toLowerCase()) || AUDIT_TYPES.find(candidate => rawType.includes(candidate));
   if (!type) {
     type = AUDIT_TYPE_FALLBACK;
-    if (rawType) warnings.typeFallback += 1;
+    if (rawType && rawType !== AUDIT_TYPE_FALLBACK) warnings.typeFallback += 1;
   }
   const rawSeverity = text(item.severity);
-  const severity = SEVERITY_ALIASES.get(rawSeverity.toLowerCase()) || SEVERITY_ALIASES.get(rawSeverity) || '轻微';
-  if (rawSeverity && !(SEVERITY_ALIASES.get(rawSeverity.toLowerCase()) || SEVERITY_ALIASES.get(rawSeverity))) warnings.severityFallback += 1;
+  const severity = aliasOf(SEVERITY_ALIASES, rawSeverity) || '轻微';
+  if (rawSeverity && !aliasOf(SEVERITY_ALIASES, rawSeverity)) warnings.severityFallback += 1;
 
   const rawNature = text(item.nature);
-  const nature = NATURE_ALIASES.get(rawNature.toLowerCase()) || NATURE_ALIASES.get(rawNature) || '潜在';
-  if (rawNature && !(NATURE_ALIASES.get(rawNature.toLowerCase()) || NATURE_ALIASES.get(rawNature))) warnings.natureFallback += 1;
+  const nature = aliasOf(NATURE_ALIASES, rawNature) || '潜在';
+  if (rawNature && !aliasOf(NATURE_ALIASES, rawNature)) warnings.natureFallback += 1;
 
   const rawMode = text(item.fix_mode ?? item.fixMode).toLowerCase();
   const fixMode = FIX_MODES.includes(rawMode) ? rawMode : 'manual';
@@ -145,6 +164,7 @@ function normalizeConflict(item, index, { uidSet, byUid, warnings }) {
   const conflictText = text(item.conflict ?? item.details);
   return {
     id: text(item.id) || String(index + 1),
+    sourceId: text(item.sourceId) || text(item.id) || String(index + 1),
     type,
     severity,
     nature,
@@ -163,7 +183,7 @@ function normalizeWording(item, index) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
   const summary = text(item.summary) || text(item.detail) || `措辞差异 ${index + 1}`;
   const sources = asList(item.sources).map(source => ({
-    uid: Number.isFinite(Number(source?.uid)) ? Number(source.uid) : null,
+    uid: strictUid(source?.uid),
     name: text(source?.name) || '（未命名条目）',
     quote: text(source?.quote),
   }));
@@ -229,16 +249,16 @@ export function normalizeAuditReport(raw, {
     malformed: 0,
   };
 
-  const list = entries.map(entry => ({ ...entry, name: entryName(entry), keys: entryKeys(entry) }));
+  const list = asList(entries).map(entry => ({ ...entry, name: entryName(entry), keys: entryKeys(entry) }));
   const uidSet = new Set(list.map(entry => String(entry.uid)));
   const byUid = new Map(list.map(entry => [String(entry.uid), entry]));
   const conflicts = asList(source.conflicts)
     .map((item, index) => normalizeConflict(item, index, { uidSet, byUid, warnings }))
     .filter(Boolean);
 
-  // 分批合并后 id 可能重复，统一重编号；原 id 保留在 sourceId 便于追溯
+  // 分批合并后 id 可能重复，统一重编号；原 id / 批次来源 id 保留在 sourceId 便于追溯
   conflicts.forEach((conflict, index) => {
-    conflict.sourceId = conflict.id;
+    conflict.sourceId = conflict.sourceId || conflict.id;
     conflict.id = String(index + 1);
   });
 
@@ -290,11 +310,18 @@ export function mergeAuditReports(parts, options = {}) {
     pending.push(...asList(part?.pending));
     if (part?.meta?.degraded) degraded = true;
   }
-  return normalizeAuditReport({ schema: AUDIT_SCHEMA, conflicts, wording, pending }, {
+  const merged = normalizeAuditReport({ schema: AUDIT_SCHEMA, conflicts, wording, pending }, {
     ...options,
     degraded,
     batches: options.batches ?? Math.max(1, list.length),
   });
+  // 已归一化的批次不能再按原始输出重算告警，需累加各批自己的诊断计数
+  for (const key of Object.keys(merged.warnings)) {
+    for (const part of list) {
+      merged.warnings[key] = (merged.warnings[key] || 0) + (Number(part?.warnings?.[key]) || 0);
+    }
+  }
+  return merged;
 }
 
 /**
@@ -306,13 +333,16 @@ export function mergeAuditReports(parts, options = {}) {
 export function parseAuditMarkdown(raw) {
   const source = String(raw ?? '');
   if (!source.trim()) return null;
+  const splitCells = line => line.replace(/\\\|/g, '\u0000')
+    .replace(/^\|/, '').replace(/\|$/, '').split('|')
+    .map(cell => cell.trim().replace(/\u0000/g, '|'));
 
   const rows = [];
   for (const line of source.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed.includes('|')) continue;
     if (/^\|?\s*:?-{2,}:?(\s*\|\s*:?-{2,}:?)+\|?$/.test(trimmed)) continue;
-    const cells = trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+    const cells = splitCells(trimmed);
     if (cells.length >= 3) rows.push(cells);
   }
   if (rows.length < 2) return null;
@@ -334,9 +364,9 @@ export function parseAuditMarkdown(raw) {
     const type = typeIdx >= 0 ? cells[typeIdx] : '';
     if (!summary && !type) return;
     const severityRaw = severityIdx >= 0 ? cells[severityIdx] : '';
-    const severity = SEVERITY_ALIASES.get(severityRaw.toLowerCase()) || SEVERITY_ALIASES.get(severityRaw) || '轻微';
+    const severity = aliasOf(SEVERITY_ALIASES, severityRaw) || '轻微';
     const natureRaw = natureIdx >= 0 ? cells[natureIdx] : '';
-    const nature = NATURE_ALIASES.get(natureRaw.toLowerCase()) || NATURE_ALIASES.get(natureRaw) || '潜在';
+    const nature = aliasOf(NATURE_ALIASES, natureRaw) || '潜在';
     const sourceText = sourceIdx >= 0 ? cells[sourceIdx] : '';
     out.push({
       id: String((idIdx >= 0 ? cells[idIdx] : '') || index + 1),
