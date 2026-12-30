@@ -384,6 +384,27 @@ test('0.13.1 release guard, CI and cancel-race contracts are wired',()=>{
   }
 });
 
+test('0.14.0 custom preset rename, JSON import/export and role normalization are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const presets=read('src/jb-presets.js');
+  for(const fn of ['renameCustomPreset','normalizeJailbreakRoles','buildPresetBundle','validatePresetBundle','mergeImportedPresets']) {
+    assert.match(presets,new RegExp(`export function ${fn}\\(`));
+  }
+  assert.match(presets,/PRESET_BUNDLE_KIND = 'wbe-jb-presets'/);
+  for(const token of [
+    'jbrenameopen','jbrenameconfirm','wbe-jbpreset-rename',
+    'jbimport','jbimportconfirm','jbexport','st-worldbook-editor-jb-presets.json',
+    'jbnormalize','jbnormalizego','renameCustomPreset','normalizeJailbreakRoles',
+    'buildPresetBundle','validatePresetBundle','mergeImportedPresets',
+  ]) {
+    assert.ok(editor.includes(token),`缺少 ${token}`);
+  }
+  // 导入先预览、确认前不写盘；规范化角色走差异预览 + 撤销栈
+  assert.match(editor,/待导入 \${added\.length\} 个自定义预设/);
+  assert.match(editor,/将规范化 \${d\.changed \|\| 0\} 处角色/);
+  assert.match(editor,/pushJbUndo\('规范化角色'\)/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

@@ -29,14 +29,19 @@ import {
   BUILTIN_JB_PRESETS,
   MAX_PRESET_NAME_CODE_POINTS,
   buildConfigBundle,
+  buildPresetBundle,
   cloneJbMessages,
   createCustomPreset,
   findBuiltinPresetByName,
   findCustomPresetByName,
+  mergeImportedPresets,
+  normalizeJailbreakRoles,
   readCustomPresets,
+  renameCustomPreset,
   updateCustomPreset,
   validateConfigBundle,
   validateJbDraft,
+  validatePresetBundle,
   validatePresetName,
   lintJailbreakMessages,
 } from './jb-presets.js';
@@ -198,7 +203,7 @@ export function initializeEditor(runtime) {
     jbDiff: null,
   };
   // 破限预设的内联表单状态，只存在内存里，不写入设置
-  const jbPresetUi = { mode: '', name: '', error: '', targetId: '', pending: null };
+  const jbPresetUi = { mode: '', name: '', error: '', targetId: '', pending: null, importDraft: null };
   let root = null, panel = null, closeBtnEl = null, built = false;
   let capKey = null, capClick = null, beforeUnloadHandler = null;
   let qTimer = null, dragCleanup = null, loadSeq = 0, actQueue = Promise.resolve();
@@ -2438,11 +2443,16 @@ ${GUIDE}
   }
   function syncJbPresetUi() {
     const preset = selectedJbPreset();
+    const canCustom = !!preset && !preset.builtin;
     const del = $('#wbe-jbdelcustom', root);
     if (del.length) {
-      const canDelete = !!preset && !preset.builtin;
-      del.prop('disabled', !canDelete)
-        .attr('title', canDelete ? '删除当前选中的自定义预设' : '内置预设不可删除');
+      del.prop('disabled', !canCustom)
+        .attr('title', canCustom ? '删除当前选中的自定义预设' : '内置预设不可删除');
+    }
+    const ren = $('#wbe-jbrenamecustom', root);
+    if (ren.length) {
+      ren.prop('disabled', !canCustom)
+        .attr('title', canCustom ? '重命名当前选中的自定义预设' : '内置预设不可重命名');
     }
     return preset;
   }
@@ -2466,6 +2476,7 @@ ${GUIDE}
     jbPresetUi.error = '';
     jbPresetUi.targetId = '';
     jbPresetUi.pending = null;
+    jbPresetUi.importDraft = null;
   }
   function invalidateJbPresetUpdate() {
     if (jbPresetUi.mode !== 'update') return;
@@ -2498,11 +2509,32 @@ ${GUIDE}
         <p class="nvui-hint">只删除这条保存的模板，不会改动当前前置 / 后置消息，也不会影响内置预设。</p>
         <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-danger" data-a="jbdelconfirm">确认删除</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbpresetcancel">取消</button></div>
       </div>`;
+    } else if (ui.mode === 'rename') {
+      html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="重命名自定义预设">
+        <label class="wbe-field"><span>新的预设名称</span><input id="wbe-jbpreset-rename" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：我的结构稳健编排"></label>
+        <p class="nvui-hint">只改名称，不改内容与 id；名称不能与内置预设或其它自定义预设重复，最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符。</p>
+        ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
+        <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbrenameconfirm">重命名</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbpresetcancel">取消</button></div>
+      </div>`;
+    } else if (ui.mode === 'import') {
+      const draft = ui.importDraft;
+      const added = Array.isArray(draft?.added) ? draft.added : [];
+      const names = added.slice(0, 8).map(preset => `「${preset.name}」`).join('、')
+        + (added.length > 8 ? ` 等 ${added.length} 个` : '');
+      html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="导入自定义预设">
+        <div class="wbe-ln"><b>待导入 ${added.length} 个自定义预设</b><span class="nvui-hint">来源：${esc(draft?.file || '')}</span></div>
+        <p class="nvui-hint">${esc(names)}</p>
+        <p class="nvui-hint">确认后追加到「自定义预设」，不会覆盖现有预设，也不会改动当前编排。${draft?.totalSkipped ? `已跳过 ${draft.totalSkipped} 条（同名、内置同名或数据无效）。` : ''}</p>
+        ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
+        <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbimportconfirm">导入</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbpresetcancel">取消</button></div>
+      </div>`;
     }
     host.html(html);
     if (ui.mode === 'save') $('#wbe-jbpreset-name', root).trigger('focus');
     else if (ui.mode === 'update') $('[data-a=jbupdateconfirm]', root).trigger('focus');
     else if (ui.mode === 'delete') $('[data-a=jbdelconfirm]', root).trigger('focus');
+    else if (ui.mode === 'rename') $('#wbe-jbpreset-rename', root).trigger('focus').trigger('select');
+    else if (ui.mode === 'import') $('[data-a=jbimportconfirm]', root).trigger('focus');
   }
   function openJbPresetSave() {
     jbPresetUi.mode = 'save';
@@ -2531,6 +2563,8 @@ ${GUIDE}
     resetJbPresetUi();
     renderJbPresetPanel();
     if (mode === 'delete') $('[data-a=jbdelopen]', root).trigger('focus');
+    else if (mode === 'rename') $('[data-a=jbrenameopen]', root).trigger('focus');
+    else if (mode === 'import') $('[data-a=jbimport]', root).trigger('focus');
     else $('[data-a=jbsaveopen]', root).trigger('focus');
   }
   const JB_CUSTOM_DATA_ERROR = '自定义预设数据异常，未覆盖，请先修复。';
@@ -2608,6 +2642,78 @@ ${GUIDE}
     renderJbPresetPanel();
     setJbPresetHint(selectedJbPreset());
     toast.success(`已更新自定义预设：${updated.name}`);
+  }
+  function openJbPresetRename() {
+    const preset = selectedJbPreset();
+    if (!preset) return;
+    if (preset.builtin) {
+      toast.warning('内置预设不可重命名');
+      return;
+    }
+    jbPresetUi.mode = 'rename';
+    jbPresetUi.name = preset.name;
+    jbPresetUi.error = '';
+    jbPresetUi.targetId = preset.id;
+    jbPresetUi.pending = null;
+    jbPresetUi.importDraft = null;
+    renderJbPresetPanel();
+  }
+  function renameJbPreset() {
+    const input = $('#wbe-jbpreset-rename', root);
+    const raw = input.val() || '';
+    jbPresetUi.name = raw;
+    const targetId = jbPresetUi.targetId;
+    const result = renameCustomPreset(customPresetArray(), targetId, raw);
+    if (!result.ok) {
+      jbPresetUi.error = result.error;
+      renderJbPresetPanel();
+      return;
+    }
+    if (result.unchanged) {
+      resetJbPresetUi();
+      renderJbPresetPanel();
+      setJbPresetHint(selectedJbPreset());
+      toast.info('名称没有变化');
+      return;
+    }
+    CFG.jbCustomPresets = result.presets;
+    saveCfg();
+    resetJbPresetUi();
+    renderJbPresetPanel();
+    refreshJbPresetSelect(targetId);
+    setJbPresetHint(selectedJbPreset());
+    toast.success(`已重命名为：${result.preset.name}`);
+    logSet.info('自定义预设已重命名');
+  }
+  function confirmJbImport() {
+    const draft = jbPresetUi.importDraft;
+    if (!draft) return;
+    const list = customPresetArray();
+    if (!list) {
+      jbPresetUi.error = JB_CUSTOM_DATA_ERROR;
+      renderJbPresetPanel();
+      return;
+    }
+    // 预览期间列表可能被其它入口改动（如配置备份导入），确认前重新合并校验
+    const merged = mergeImportedPresets(list, draft.items);
+    if (!merged.ok) {
+      jbPresetUi.error = merged.error;
+      renderJbPresetPanel();
+      return;
+    }
+    if (!merged.added.length) {
+      jbPresetUi.error = '预览中的预设已全部存在或无效，未导入。';
+      renderJbPresetPanel();
+      return;
+    }
+    CFG.jbCustomPresets = merged.presets;
+    saveCfg();
+    resetJbPresetUi();
+    renderJbPresetPanel();
+    refreshJbPresetSelect(merged.firstId);
+    setJbPresetHint(selectedJbPreset());
+    toast.success(`已导入 ${merged.added.length} 个自定义预设`);
+    logSet.info('导入破限预设', { added: merged.added.length, skipped: draft.totalSkipped + merged.skipped });
   }
   function deleteJbPreset() {
     const id = jbPresetUi.targetId;
@@ -2789,6 +2895,10 @@ ${GUIDE}
       title = `将套用「${preset.name}」`;
       target = { pre: preset.pre, post: preset.post };
       goLabel = '覆盖并套用'; goAction = 'jbapplygo';
+    } else if (d.kind === 'normalize') {
+      title = `将规范化 ${d.changed || 0} 处角色`;
+      target = { pre: d.pre, post: d.post };
+      goLabel = '规范化角色'; goAction = 'jbnormalizego';
     } else {
       title = '将清空全部破限编排';
       target = { pre: [], post: [] };
@@ -2816,16 +2926,21 @@ ${GUIDE}
   function jbHTML() {
     const list = jbPresetList();
     const current = list.find(preset => preset.id === S.jbPresetSel) || list[0] || null;
-    const canDelete = !!current && !current.builtin;
+    const canCustom = !!current && !current.builtin;
     return `<div class="nvui-panel-heading"><span class="nvui-section-title">破限提示词</span><span class="nvui-badge">对所有 AI 请求生效</span></div>
       <div class="wbe-form">
         <div class="wbe-bar">
           <label class="wbe-mini wbe-mini-grow"><span>预设</span><select id="wbe-jbpreset" class="nvui-input">${jbPresetOptions(current?.id)}</select></label>
           <button type="button" class="nvui-btn is-sm is-secondary" data-a="jbapply">${ico('fa-wand-magic-sparkles')}套用</button>
           <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbsaveopen">${ico('fa-floppy-disk')}保存为自定义预设</button>
-          <button type="button" id="wbe-jbdelcustom" class="nvui-btn is-sm is-ghost" data-a="jbdelopen"${canDelete ? '' : ' disabled'} title="${canDelete ? '删除当前选中的自定义预设' : '内置预设不可删除'}">${ico('fa-trash')}删除自定义预设</button>
           <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbclear">清空</button>
           <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbu" id="wbe-jbundo"${S.jbUndo.length ? '' : ' disabled'} title="${S.jbUndo.length ? `可回退 ${S.jbUndo.length} 步（仅内存，刷新后清空）` : '没有可撤销的破限操作'}">${S.jbUndo.length > 1 ? `撤销（${S.jbUndo.length} 步）` : '撤销'}</button>
+        </div>
+        <div class="wbe-bar">
+          <button type="button" id="wbe-jbrenamecustom" class="nvui-btn is-sm is-ghost" data-a="jbrenameopen"${canCustom ? '' : ' disabled'} title="${canCustom ? '重命名当前选中的自定义预设' : '内置预设不可重命名'}">${ico('fa-pen')}重命名自定义预设</button>
+          <button type="button" id="wbe-jbdelcustom" class="nvui-btn is-sm is-ghost" data-a="jbdelopen"${canCustom ? '' : ' disabled'} title="${canCustom ? '删除当前选中的自定义预设' : '内置预设不可删除'}">${ico('fa-trash')}删除自定义预设</button>
+          <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbimport">${ico('fa-file-import')}导入预设 JSON</button>
+          <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbexport">${ico('fa-file-export')}导出预设 JSON</button>
         </div>
         <p class="nvui-hint" id="wbe-jbhint">套用会替换两个区域的现有内容，之后仍可自由编辑。</p>
         <div id="wbe-jbpreset-panel"></div>
@@ -2842,6 +2957,7 @@ ${GUIDE}
         <div class="wbe-card wbe-card-info">
           <div class="wbe-ln"><b>编排预览（只读）</b><span class="nvui-hint">按当前前置 / 后置消息计算的最终顺序</span></div>
           <div id="wbe-jbpreview"></div>
+          <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-secondary" data-a="jbnormalize">${ico('fa-broom')}规范化角色</button><span class="nvui-hint">把白名单外的角色降级为 system；后置区只保留最后一条 assistant 预填充</span></div>
         </div>
         <div class="wbe-card wbe-card-accent">
           <div class="wbe-ln"><b>试跑一次</b><span class="nvui-hint">按当前编排发一条真实请求，看会不会被拒；只读，不写世界书</span></div>
@@ -3066,6 +3182,7 @@ ${GUIDE}
           CFG.jbCustomPresets = jbCustomPresets;
           if (style.trim()) CFG.style = style;
           saveCfg();
+          resetJbPresetUi();
           renderSet();
           renderJbPresetPanel();
           refreshJbSum();
@@ -3352,6 +3469,88 @@ ${GUIDE}
     jbsaveconfirm: saveJbPresetDraft,
     jbupdateconfirm: updateJbPresetFromPending,
     jbdelconfirm: deleteJbPreset,
+    jbrenameopen: openJbPresetRename,
+    jbrenameconfirm: renameJbPreset,
+    jbimport() {
+      const f = $('<input type="file" accept=".json">', D);
+      f.on('change', async () => {
+        try {
+          const file = f[0].files[0]; if (!file) return;
+          const parsed = JSON.parse(await file.text());
+          const bundle = validatePresetBundle(parsed);
+          if (!bundle.ok) {
+            logSet.warn('破限预设文件校验失败', { reason: bundle.error });
+            toast.error('导入失败：' + bundle.error);
+            return;
+          }
+          const merged = mergeImportedPresets(CFG.jbCustomPresets ?? [], bundle.presets);
+          if (!merged.ok) {
+            toast.error('导入失败：' + merged.error);
+            return;
+          }
+          const totalSkipped = merged.skipped + bundle.skipped;
+          if (!merged.added.length) {
+            toast.warning(`没有可导入的新预设（跳过 ${totalSkipped} 条：同名、内置同名或数据无效）`);
+            logSet.info('破限预设导入：无新增', { skipped: totalSkipped });
+            return;
+          }
+          jbPresetUi.mode = 'import';
+          jbPresetUi.name = '';
+          jbPresetUi.error = '';
+          jbPresetUi.targetId = '';
+          jbPresetUi.pending = null;
+          jbPresetUi.importDraft = {
+            file: file.name,
+            items: merged.added.map(preset => ({ name: preset.name, pre: cloneJbMessages(preset.pre), post: cloneJbMessages(preset.post) })),
+            added: merged.added,
+            totalSkipped,
+          };
+          renderJbPresetPanel();
+          logSet.info('破限预设导入预览', { file: file.name, added: merged.added.length, skipped: totalSkipped });
+        } catch (err) {
+          logSet.error('读取破限预设文件失败', { error: errMeta(err) });
+          toast.error('导入失败：' + (err.message || err));
+        }
+      }).trigger('click');
+    },
+    jbimportconfirm: confirmJbImport,
+    jbexport() {
+      const bundle = buildPresetBundle(CFG.jbCustomPresets);
+      if (!bundle.presets.length) return toast.warning('还没有可导出的自定义预设');
+      try {
+        downloadBlob(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }), 'st-worldbook-editor-jb-presets.json');
+        toast.success(`已导出 ${bundle.presets.length} 个自定义预设`);
+        logSet.info('导出破限预设', { count: bundle.presets.length });
+      } catch (err) {
+        logSet.error('导出破限预设失败', { error: errMeta(err) });
+        toast.error('导出失败：' + (err.message || err));
+      }
+    },
+    jbnormalize() {
+      if (!Array.isArray(CFG.jbPre) || !Array.isArray(CFG.jbPost)) {
+        return toast.error('前置区或后置区当前不是消息数组，无法规范化；请先修正配置。');
+      }
+      const result = normalizeJailbreakRoles(CFG.jbPre, CFG.jbPost);
+      if (!result.changed) return toast.info('角色已经符合规则，无需调整');
+      S.jbDiff = { kind: 'normalize', pre: result.pre, post: result.post, changed: result.changed };
+      renderJbDiff();
+    },
+    jbnormalizego() {
+      const d = S.jbDiff;
+      if (d?.kind !== 'normalize') return;
+      pushJbUndo('规范化角色');
+      CFG.jbPre = cloneJbMessages(d.pre);
+      CFG.jbPost = cloneJbMessages(d.post);
+      S.jbDiff = null;
+      saveCfg();
+      resetJbPresetUi();
+      renderJbPresetPanel();
+      renderJb('pre');
+      renderJb('post');
+      renderJbDiff();
+      $('#wbe-jbhint', root).text(`已规范化 ${d.changed} 处角色`);
+      toast.success(`已规范化 ${d.changed} 处角色`);
+    },
     /** 清空第一步：差异预览（全部条目将被删除）。 */
     jbclear() {
       const pre = Array.isArray(CFG.jbPre) ? CFG.jbPre : [];

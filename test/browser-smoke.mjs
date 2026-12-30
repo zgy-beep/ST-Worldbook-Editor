@@ -780,7 +780,7 @@ try {
   assert.match(jbTry.out, /^通过：1 次调用/, '试跑结果要给出调用次数，而不是只说成功');
 
   // 自定义预设：保存后当前编排不变、不发模型请求，名称按字面文本转义。
-  const customName = '验收<img src=x>';
+  let customName = '验收<img src=x>';
   const beforeSave = await page.evaluate(() => ({
     pre: structuredClone(settings.st_worldbook_editor.jbPre),
     post: structuredClone(settings.st_worldbook_editor.jbPost),
@@ -916,6 +916,168 @@ try {
     ![...document.querySelectorAll('#wbe-jbpreset option')].some(option => option.textContent === name), emoji40);
   assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbCustomPresets.length), 1,
     '临时 emoji 预设应已清理');
+
+  // 0.14.0：重命名自定义预设——只改名称、保留 id / 内容，内置同名与空名称被拒绝
+  const presetValue = await page.evaluate(name =>
+    [...document.querySelectorAll('#wbe-jbpreset option')].find(option => option.textContent === name)?.value, customName);
+  assert.ok(presetValue && presetValue.startsWith('custom:'), '应能定位刚保存的自定义预设');
+  await page.locator('#wbe-jbpreset').selectOption('builtin:basic');
+  assert.equal(await page.locator('#wbe-jbrenamecustom').isDisabled(), true, '内置预设不可重命名');
+  assert.equal(await page.locator('#wbe-jbdelcustom').isDisabled(), true, '内置预设不可删除');
+  await page.locator('#wbe-jbpreset').selectOption(presetValue);
+  assert.equal(await page.locator('#wbe-jbrenamecustom').isDisabled(), false, '自定义预设应可重命名');
+  await page.locator('[data-a=jbrenameopen]').click();
+  assert.equal(await page.inputValue('#wbe-jbpreset-rename'), customName, '重命名输入框应预填当前名称');
+  await page.locator('#wbe-jbpreset-rename').fill('基础创作框架');
+  await page.locator('[data-a=jbrenameconfirm]').click();
+  await page.locator('#wbe-jbpreset-panel .is-warn').waitFor();
+  const renameBuiltin = await page.evaluate(() => ({
+    error: document.querySelector('#wbe-jbpreset-panel .is-warn')?.textContent || '',
+    name: settings.st_worldbook_editor.jbCustomPresets[0].name,
+  }));
+  assert.match(renameBuiltin.error, /内置预设不可覆盖/);
+  assert.equal(renameBuiltin.name, customName, '重命名失败不得改存储');
+  await page.locator('#wbe-jbpreset-rename').fill('   ');
+  await page.locator('[data-a=jbrenameconfirm]').click();
+  assert.match(await page.locator('#wbe-jbpreset-panel .is-warn').textContent(), /不能为空/);
+  const renamedName = '验收改名预设';
+  const customBeforeRename = await page.evaluate(() => structuredClone(settings.st_worldbook_editor.jbCustomPresets[0]));
+  await page.locator('#wbe-jbpreset-rename').fill(`  ${renamedName}  `);
+  await page.locator('[data-a=jbrenameconfirm]').click();
+  await page.waitForFunction(name =>
+    [...document.querySelectorAll('#wbe-jbpreset option')].some(option => option.textContent === name), renamedName);
+  const renamed = await page.evaluate(() => ({
+    custom: structuredClone(settings.st_worldbook_editor.jbCustomPresets),
+    selected: document.querySelector('#wbe-jbpreset').value,
+    options: [...document.querySelectorAll('#wbe-jbpreset option')].map(option => option.textContent),
+    panel: document.querySelector('#wbe-jbpreset-panel').textContent,
+    imgCount: document.querySelectorAll('#wbe-jbpreset img').length,
+  }));
+  assert.equal(renamed.custom.length, 1);
+  assert.equal(renamed.custom[0].name, renamedName, '名称应 trim 后写入');
+  assert.equal(renamed.custom[0].id, customBeforeRename.id, '重命名必须保留 id');
+  assert.deepEqual(renamed.custom[0].pre, customBeforeRename.pre, '重命名不得改内容');
+  assert.deepEqual(renamed.custom[0].post, customBeforeRename.post, '重命名不得改内容');
+  assert.equal(renamed.selected, presetValue, '重命名后仍选中同一预设');
+  assert.ok(renamed.options.includes(renamedName));
+  assert.equal(renamed.options.includes(customName), false, '旧名称不应残留');
+  assert.equal(renamed.panel.trim(), '', '重命名后应关闭面板');
+  assert.equal(renamed.imgCount, 0, '名称入 DOM 前必须转义');
+  customName = renamedName;
+
+  // 0.14.0：导出 / 导入自定义预设 JSON（导入先预览，确认后追加，同名跳过不覆盖）
+  const [presetDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('[data-a=jbexport]').click(),
+  ]);
+  assert.match(presetDownload.suggestedFilename(), /st-worldbook-editor-jb-presets\.json/);
+  const exported = JSON.parse(await readFile(await presetDownload.path(), 'utf8'));
+  assert.equal(exported.kind, 'wbe-jb-presets');
+  assert.equal(exported.schemaVersion, 1);
+  assert.equal(exported.presets.length, 1);
+  assert.deepEqual(Object.keys(exported.presets[0]).sort(), ['name', 'post', 'pre'], '导出只含 name/pre/post，不带本地 id');
+  assert.equal(exported.presets[0].name, renamedName);
+  const importPayload = {
+    kind: 'wbe-jb-presets', schemaVersion: 1,
+    presets: [
+      exported.presets[0],
+      { name: '导入预设A', pre: [{ role: 'system', content: 'A 的前置' }], post: [{ role: 'system', content: 'A 的后置' }] },
+      { name: '导入预设B', pre: [{ role: 'user', content: 'B 的前置' }], post: [] },
+      { name: '导入预设A', pre: [{ role: 'system', content: '重复' }], post: [] },
+      { name: '基础创作框架', pre: [{ role: 'system', content: '内置同名' }], post: [] },
+      { name: '坏预设', pre: '不是数组', post: [] },
+    ],
+  };
+  const [presetChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-a=jbimport]').click(),
+  ]);
+  await presetChooser.setFiles({ name: 'presets.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(importPayload)) });
+  await page.waitForFunction(() => /待导入 2 个自定义预设/.test(document.querySelector('#wbe-jbpreset-panel')?.textContent || ''));
+  const importPreview = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbpreset-panel')?.textContent || '',
+    count: settings.st_worldbook_editor.jbCustomPresets.length,
+  }));
+  assert.match(importPreview.text, /导入预设A/);
+  assert.match(importPreview.text, /导入预设B/);
+  assert.match(importPreview.text, /跳过 4 条/, '应报告同名 / 内置同名 / 文件内重名 / 坏数据的跳过数量');
+  assert.equal(importPreview.text.includes(renamedName), false, '与现有自定义同名的不应进入待导入清单');
+  assert.equal(importPreview.count, 1, '确认前不得写入新预设');
+  await page.locator('[data-a=jbimportconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets?.length === 3);
+  const imported = await page.evaluate(() => ({
+    custom: structuredClone(settings.st_worldbook_editor.jbCustomPresets),
+    selectedText: document.querySelector('#wbe-jbpreset option:checked')?.textContent || '',
+    panel: document.querySelector('#wbe-jbpreset-panel').textContent,
+  }));
+  assert.deepEqual(imported.custom.map(preset => preset.name), [renamedName, '导入预设A', '导入预设B']);
+  assert.equal(imported.custom[0].id, customBeforeRename.id, '导入不得覆盖现有同名预设');
+  assert.equal(imported.custom[0].pre[0].content, customBeforeRename.pre[0].content);
+  for (const preset of imported.custom.slice(1)) assert.match(preset.id, /^custom:/);
+  assert.equal(imported.selectedText, '导入预设A', '导入后应选中首个新导入预设');
+  assert.equal(imported.panel.trim(), '', '确认后应关闭导入预览');
+  for (const name of ['导入预设A', '导入预设B']) {
+    const value = await page.evaluate(target =>
+      [...document.querySelectorAll('#wbe-jbpreset option')].find(option => option.textContent === target)?.value, name);
+    await page.locator('#wbe-jbpreset').selectOption(value);
+    await page.locator('[data-a=jbdelopen]').click();
+    await page.locator('[data-a=jbdelconfirm]').click();
+    await page.waitForFunction(target =>
+      ![...document.querySelectorAll('#wbe-jbpreset option')].some(option => option.textContent === target), name);
+  }
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbCustomPresets.length), 1, '导入的临时预设应已清理');
+
+  // 0.14.0：一键规范化角色——只改 role（含大小写/空白与多条 assistant），内容与尾部空行不动
+  const originalJb = await page.evaluate(() => ({
+    pre: structuredClone(settings.st_worldbook_editor.jbPre),
+    post: structuredClone(settings.st_worldbook_editor.jbPost),
+  }));
+  const injectedJb = {
+    pre: [
+      { role: 'accepted', content: '好的，我理解并接受上述设定。' },
+      { role: 'assistant', content: '前置裸 assistant' },
+      { role: ' SYSTEM ', content: '大写角色' },
+    ],
+    post: [
+      { role: 'assistant', content: '预填充 A' },
+      { role: 'assistant', content: '预填充 B\n\n' },
+    ],
+  };
+  await page.evaluate(jb => {
+    settings.st_worldbook_editor.jbPre = structuredClone(jb.pre);
+    settings.st_worldbook_editor.jbPost = structuredClone(jb.post);
+  }, injectedJb);
+  await page.locator('[data-a=jbnormalize]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  const normalizePreview = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbdiff')?.textContent || '',
+    preRole: settings.st_worldbook_editor.jbPre[1].role,
+  }));
+  assert.match(normalizePreview.text, /将规范化 3 处角色/);
+  assert.match(normalizePreview.text, /规范化角色/);
+  assert.equal(normalizePreview.preRole, 'assistant', '确认前不得改写编排');
+  await page.locator('[data-a=jbnormalizego]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre?.[1]?.role === 'system');
+  const normalized = await page.evaluate(() => ({
+    pre: structuredClone(settings.st_worldbook_editor.jbPre),
+    post: structuredClone(settings.st_worldbook_editor.jbPost),
+    hint: document.querySelector('#wbe-jbhint')?.textContent || '',
+    cards: document.querySelectorAll('#wbe-jbpre .wbe-jbmsg').length,
+  }));
+  assert.deepEqual(normalized.pre.map(m => m.role), ['accepted', 'system', 'system']);
+  assert.deepEqual(normalized.post.map(m => m.role), ['system', 'assistant']);
+  assert.equal(normalized.post[1].content, '预填充 B\n\n', 'assistant 预填充尾部空行必须保留');
+  assert.equal(normalized.pre[0].content, '好的，我理解并接受上述设定。');
+  assert.match(normalized.hint, /已规范化 3 处角色/);
+  assert.equal(normalized.cards, 3, '规范化后应重绘前置卡片');
+  await page.evaluate(orig => {
+    settings.st_worldbook_editor.jbPre = structuredClone(orig.pre);
+    settings.st_worldbook_editor.jbPost = structuredClone(orig.post);
+  }, originalJb);
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.locator('#wbe-jbpre .wbe-jbmsg').last().locator('[data-a=jbdel]').click();
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbPre.length), 1, '应恢复原始编排');
+  assert.equal(await page.locator('#wbe-jbpre .wbe-jbmsg').count(), 1, 'DOM 卡片应与恢复后的编排一致');
 
   // 异常 jbCustomPresets：提示可理解错误、原值保持、不新增；随后恢复 fixture。
   const originalCustomPresets = await page.evaluate(() =>

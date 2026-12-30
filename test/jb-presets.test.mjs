@@ -5,17 +5,25 @@ import { buildMessages } from '../src/ai-prompts.js';
 import {
   BUILTIN_JB_PRESETS,
   CONFIG_SCHEMA_VERSION,
+  MAX_IMPORT_PRESETS,
   MAX_JB_MESSAGES,
   MAX_PRESET_NAME_CODE_POINTS,
+  PRESET_BUNDLE_KIND,
+  PRESET_BUNDLE_SCHEMA_VERSION,
   buildConfigBundle,
+  buildPresetBundle,
   createCustomPreset,
   findBuiltinPresetByName,
   findCustomPresetByName,
   lintJailbreakMessages,
+  mergeImportedPresets,
+  normalizeJailbreakRoles,
   readCustomPresets,
+  renameCustomPreset,
   updateCustomPreset,
   validateConfigBundle,
   validateJbDraft,
+  validatePresetBundle,
   validatePresetName,
 } from '../src/jb-presets.js';
 
@@ -262,4 +270,181 @@ test('lintJailbreakMessages：内置预设自身必须零告警', () => {
     const out = lintJailbreakMessages(preset.pre, preset.post);
     assert.deepEqual(out, [], `内置预设「${preset.name}」不应触发体检：${JSON.stringify(out)}`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// 0.14.0：重命名 / JSON 导入导出 / 角色规范化
+// ---------------------------------------------------------------------------
+test('renameCustomPreset：只改名称，保留 id / 内容 / 未知字段与其它损坏条目', () => {
+  const stored = [
+    { id: 'custom:a', name: '旧名字', pre: region(1), post: region(1, 'user'), legacyField: 'keep' },
+    { id: 'custom:broken', name: '坏条目', pre: '不是数组', post: [] },
+  ];
+  const before = JSON.stringify(stored);
+  const result = renameCustomPreset(stored, 'custom:a', '  新名字  ');
+  assert.equal(result.ok, true);
+  assert.equal(result.unchanged, false);
+  assert.equal(result.preset.id, 'custom:a');
+  assert.equal(result.preset.name, '新名字');
+  assert.equal(result.preset.legacyField, 'keep');
+  assert.equal(result.presets[0].pre[0].content, '第 1 条1');
+  assert.equal(result.presets[1].name, '坏条目', '其它损坏条目必须原样保留');
+  assert.equal(JSON.stringify(stored), before, '不得修改入参数组');
+
+  const same = renameCustomPreset(result.presets, 'custom:a', '新名字');
+  assert.equal(same.ok, true);
+  assert.equal(same.unchanged, true, '同名应标记 unchanged');
+  assert.equal(same.presets[0].name, '新名字');
+});
+
+test('renameCustomPreset：拒绝非法名称 / 内置同名 / 其它自定义重名 / 内置或缺失 id', () => {
+  const stored = [
+    { id: 'custom:a', name: '甲', pre: region(1), post: region(1) },
+    { id: 'custom:b', name: '乙', pre: region(1), post: region(1) },
+  ];
+  assert.match(renameCustomPreset('corrupt', 'custom:a', '新名').error, /数据异常/);
+  assert.match(renameCustomPreset(stored, 'builtin:basic', '新名').error, /内置预设不可重命名/);
+  assert.match(renameCustomPreset(stored, 'custom:missing', '新名').error, /已不存在/);
+  assert.match(renameCustomPreset(stored, 'custom:a', '   ').error, /不能为空/);
+  assert.match(renameCustomPreset(stored, 'custom:a', '😀'.repeat(MAX_PRESET_NAME_CODE_POINTS + 1)).error, /40/);
+  assert.match(renameCustomPreset(stored, 'custom:a', '基础创作框架').error, /内置预设不可覆盖/);
+  assert.match(renameCustomPreset(stored, 'custom:a', '乙').error, /已存在同名自定义预设/);
+  // 目标自身同名不算重复（走 unchanged），不能误报
+  assert.equal(renameCustomPreset(stored, 'custom:a', '甲').unchanged, true);
+});
+
+test('normalizeJailbreakRoles：白名单外降级 system，后置只留最后一条 assistant，内容不动', () => {
+  const pre = [
+    { role: 'accepted', content: '已接受' },
+    { role: 'assistant', content: '前置裸 assistant' },
+    { role: ' SYSTEM ', content: '大写角色' },
+    { role: 'user', content: '  user 内容保留 ' },
+  ];
+  const post = [
+    { role: 'assistant', content: '预填充 A' },
+    { role: 'accepted', content: '后置 accepted 非法' },
+    { role: 'assistant', content: '预填充 B\n\n' },
+    { role: 'system', content: '正常后置' },
+  ];
+  const preBefore = JSON.stringify(pre);
+  const postBefore = JSON.stringify(post);
+  const result = normalizeJailbreakRoles(pre, post);
+  assert.equal(JSON.stringify(pre), preBefore, '不得修改入参');
+  assert.equal(JSON.stringify(post), postBefore, '不得修改入参');
+  assert.deepEqual(result.pre.map(m => m.role), ['accepted', 'system', 'system', 'user']);
+  assert.deepEqual(result.post.map(m => m.role), ['system', 'system', 'assistant', 'system']);
+  assert.equal(result.post[2].content, '预填充 B\n\n', 'assistant 预填充尾部空行必须原样保留');
+  assert.equal(result.pre[3].content, '  user 内容保留 ', '规范化只改 role，不 trim 内容');
+  assert.equal(result.post[1].content, '后置 accepted 非法');
+  assert.equal(result.changed, 4);
+  assert.deepEqual(result.changes.map(c => `${c.where}:${c.index}:${c.from}->${c.to}`), [
+    'pre:1:assistant->system',
+    'pre:2: SYSTEM ->system',
+    'post:1:accepted->system',
+    'post:0:assistant->system',
+  ]);
+});
+
+test('normalizeJailbreakRoles：已合规编排 changed=0；非数组区域返回空数组', () => {
+  const pre = [{ role: 'system', content: 'a' }, { role: 'accepted', content: 'b' }];
+  const post = [{ role: 'user', content: 'c' }, { role: 'assistant', content: 'd\n' }];
+  const ok = normalizeJailbreakRoles(pre, post);
+  assert.equal(ok.changed, 0);
+  assert.deepEqual(ok.pre, pre);
+  assert.deepEqual(ok.post, post);
+  assert.notEqual(ok.pre, pre, '返回独立深拷贝');
+
+  const broken = normalizeJailbreakRoles('bad', null);
+  assert.deepEqual(broken.pre, []);
+  assert.deepEqual(broken.post, []);
+  assert.equal(broken.changed, 0);
+});
+
+test('buildPresetBundle：只导出 name / pre / post，过滤损坏条目，不含 id 与密钥', () => {
+  const stored = [
+    { id: 'custom:a', name: ' 可用预设 ', pre: region(1), post: region(1, 'user'), extra: 'drop' },
+    { id: 'custom:bad', name: '坏条目', pre: 'bad', post: [] },
+  ];
+  const bundle = buildPresetBundle(stored);
+  assert.equal(bundle.kind, PRESET_BUNDLE_KIND);
+  assert.equal(bundle.schemaVersion, PRESET_BUNDLE_SCHEMA_VERSION);
+  assert.equal(bundle.presets.length, 1);
+  assert.deepEqual(Object.keys(bundle.presets[0]).sort(), ['name', 'post', 'pre']);
+  assert.equal(bundle.presets[0].name, '可用预设');
+  assert.ok(!JSON.stringify(bundle).includes('custom:a'), '导出不应携带本地 id');
+  assert.ok(!JSON.stringify(bundle).includes('坏条目'));
+  assert.deepEqual(buildPresetBundle('not-array').presets, []);
+});
+
+test('validatePresetBundle：校验契约，跳过坏条目 / 内置同名 / 文件内重名，并限制数量', () => {
+  const good = name => ({ name, pre: region(1), post: region(1, 'user') });
+  assert.match(validatePresetBundle(null).error, /JSON 对象/);
+  assert.match(validatePresetBundle({ kind: 'other', schemaVersion: 1 }).error, /kind/);
+  assert.match(validatePresetBundle({ kind: PRESET_BUNDLE_KIND, schemaVersion: 99, presets: [] }).error, /版本/);
+  assert.match(validatePresetBundle({ kind: PRESET_BUNDLE_KIND, schemaVersion: PRESET_BUNDLE_SCHEMA_VERSION }).error, /presets 数组/);
+  assert.match(validatePresetBundle({ kind: PRESET_BUNDLE_KIND, schemaVersion: PRESET_BUNDLE_SCHEMA_VERSION, presets: [] }).error, /没有预设/);
+
+  const raw = {
+    kind: PRESET_BUNDLE_KIND,
+    schemaVersion: PRESET_BUNDLE_SCHEMA_VERSION,
+    presets: [
+      good('可用一'),
+      good('基础创作框架'),
+      good('可用一'),
+      { name: '坏数据', pre: 'bad', post: [] },
+      null,
+      good('  可用二  '),
+    ],
+  };
+  const result = validatePresetBundle(raw);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.presets.map(p => p.name), ['可用一', '可用二']);
+  assert.equal(result.skipped, 4);
+
+  const onlyBad = validatePresetBundle({
+    kind: PRESET_BUNDLE_KIND, schemaVersion: PRESET_BUNDLE_SCHEMA_VERSION,
+    presets: [good('基础创作框架'), { name: '坏', pre: 'x', post: [] }],
+  });
+  assert.equal(onlyBad.ok, false);
+  assert.match(onlyBad.error, /没有可导入的预设/);
+
+  const many = {
+    kind: PRESET_BUNDLE_KIND, schemaVersion: PRESET_BUNDLE_SCHEMA_VERSION,
+    presets: Array.from({ length: MAX_IMPORT_PRESETS + 2 }, (_, i) => good(`批量${i}`)),
+  };
+  const capped = validatePresetBundle(many);
+  assert.equal(capped.presets.length, MAX_IMPORT_PRESETS);
+  assert.equal(capped.skipped, 2);
+});
+
+test('mergeImportedPresets：追加新 id、跳过同名与内置同名、保留现有损坏条目且不改入参', () => {
+  const existing = [
+    { id: 'custom:old', name: '已有预设', pre: region(1), post: region(1), keep: true },
+    { id: 'custom:broken', name: '坏条目', pre: 'bad', post: [] },
+  ];
+  const before = JSON.stringify(existing);
+  const imported = [
+    { name: '已有预设', pre: region(1), post: region(1) },
+    { name: '基础创作框架', pre: region(1), post: region(1) },
+    { name: '新预设 A', pre: region(1), post: region(1) },
+    { name: '新预设 A', pre: region(1), post: region(1) },
+    { name: '新预设 B', pre: region(2), post: region(1, 'assistant') },
+    { name: '', pre: region(1), post: region(1) },
+  ];
+  const result = mergeImportedPresets(existing, imported);
+  assert.equal(result.ok, true);
+  assert.equal(JSON.stringify(existing), before, '不得修改现有数组');
+  assert.deepEqual(result.added.map(p => p.name), ['新预设 A', '新预设 B']);
+  assert.equal(result.presets.length, 4);
+  assert.equal(result.presets[0].keep, true);
+  assert.equal(result.presets[1].name, '坏条目', '损坏条目必须保留');
+  assert.match(result.firstId, /^custom:/);
+  assert.equal(result.firstId, result.added[0].id);
+  for (const preset of result.added) assert.match(preset.id, /^custom:/);
+  assert.notEqual(result.added[0].id, 'custom:old');
+  assert.equal(result.skipped, 4);
+
+  const broken = mergeImportedPresets('corrupt', imported);
+  assert.equal(broken.ok, false);
+  assert.match(broken.error, /数据异常/);
 });

@@ -217,6 +217,17 @@ npm run test:browser
   `scripts/release-lib.mjs` + `scripts/check-release.mjs`（`npm run test:release`）校验版本一致性、`src/` 依赖零断链、
   `release` 分支 allowlist/版本/依赖，`release.mjs` 复用同一套实现；`.github/workflows/ci.yml` 跑三套 Node 测试与浏览器冒烟。
   冒烟新增取消审查、取消 AI、快速切书（`loadSeq` 旧回包丢弃）、导入预览取消；测试总数 157。
+
+- **破限预设重命名 / JSON 导入导出 / 角色规范化（0.14.0，2026-12-30）**：`src/jb-presets.js` 新增
+  `renameCustomPreset`（只改 name，保留 id / 内容 / 未知字段；内置不可重命名，拒绝空名 / 超 40 码点 / 内置或自定义重名）、
+  `buildPresetBundle` / `validatePresetBundle` / `mergeImportedPresets`（`kind: wbe-jb-presets`、`schemaVersion: 1`，
+  导出只含 `name / pre / post`；导入校验版本 / 角色白名单 / 条数 / 重名，跳过坏条目并计数，追加不覆盖）、
+  `normalizeJailbreakRoles`（与 `normalizeMessages` 同规则：前置 `system/user/accepted`、后置 `system/user/assistant`，
+  非法 role 降级 `system`，后置只保留最后一条 `assistant`，不 trim content）。
+  UI：`#wbe-jbrenamecustom` / `data-a="jbrenameopen|jbrenameconfirm"`，`data-a="jbimport|jbimportconfirm|jbexport"`，
+  导入先写 `jbPresetUi.importDraft` 并渲染内联预览（确认前不落盘），导出文件名 `st-worldbook-editor-jb-presets.json`；
+  `data-a="jbnormalize|jbnormalizego"` 走 `S.jbDiff.kind === 'normalize'` 差异预览，确认前压入 5 步撤销栈。
+  测试：`test/jb-presets.test.mjs` 21 项、`ui-contract` 静态守卫、冒烟覆盖重命名拒绝 / 导出导入预览 / 角色规范化；测试总数 165。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
