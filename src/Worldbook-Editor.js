@@ -3238,13 +3238,20 @@ ${GUIDE}
   function refreshJbSum() {
     for (const kind of ['pre', 'post']) {
       const list = jbList(kind);
+      const broken = !Array.isArray(jbRaw(kind));
       const n = list.filter(m => String(m.content || '').trim()).length;
       const over = list.length - MAX_JB_MESSAGES;
-      $(`#${jbRegion(kind).sum}`, root)
-        .text(over > 0 ? `${list.length} 条 · 超出上限 ${over} 条` : (n ? `${n} 条` : '未设置'))
+      const sum = $(`#${jbRegion(kind).sum}`, root);
+      const add = $(`[data-a=jbadd][data-k=${kind}]`, root);
+      if (broken) {
+        sum.text('配置损坏').toggleClass('is-warn', true)
+          .attr('title', '该区域当前不是消息数组；发送时会按空处理，请点「修复为空数组」');
+        if (add.length) add.prop('disabled', true).attr('title', '该区域当前不是消息数组，请先点「修复为空数组」');
+        continue;
+      }
+      sum.text(over > 0 ? `${list.length} 条 · 超出上限 ${over} 条` : (n ? `${n} 条` : '未设置'))
         .toggleClass('is-warn', over > 0)
         .attr('title', over > 0 ? `当前 ${list.length} 条，超过上限 ${MAX_JB_MESSAGES} 条；发送层不会截断，请删除多余消息` : '');
-      const add = $(`[data-a=jbadd][data-k=${kind}]`, root);
       if (add.length) {
         add.prop('disabled', list.length >= MAX_JB_MESSAGES)
           .attr('title', list.length >= MAX_JB_MESSAGES
@@ -3411,7 +3418,11 @@ ${GUIDE}
   }
   function jbCards(kind) {
     if (!Array.isArray(jbRaw(kind))) {
-      return `<p class="nvui-hint is-warn">${kind === 'pre' ? '前置区' : '后置区'}当前不是消息数组；保存自定义预设会被拒绝，请先修正配置。</p>`;
+      const label = kind === 'pre' ? '前置区' : '后置区';
+      return `<div class="wbe-card wbe-card-accent">
+        <p class="nvui-hint is-warn">${label}当前不是消息数组；发送时会按空处理，保存自定义预设会被拒绝。可手动修复为空数组（只清空这一区，另一区不受影响）。</p>
+        <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-secondary" data-a="jbfix" data-k="${kind}">${ico('fa-wrench')}修复为空数组</button><span class="nvui-hint">修复后可在编辑区重新添加消息，仍可用「撤销」回退</span></div>
+      </div>`;
     }
     const list = jbList(kind);
     if (!list.length) {
@@ -3443,10 +3454,18 @@ ${GUIDE}
       .text(depth > 1 ? `撤销（${depth} 步）` : '撤销')
       .attr('title', depth ? `可回退 ${depth} 步（仅内存，刷新后清空）` : '没有可撤销的破限操作');
   }
+  /** 撤销快照按原样保留：数组深拷贝，非数组的损坏值原样保留，撤销修复时可还原。 */
+  const cloneJbRaw = value => {
+    if (Array.isArray(value)) return cloneJbMessages(value);
+    if (value && typeof value === 'object') {
+      try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
+    }
+    return value;
+  };
   function pushJbUndo(label) {
     S.jbUndo.push({
-      pre: cloneJbMessages(CFG.jbPre),
-      post: cloneJbMessages(CFG.jbPost),
+      pre: cloneJbRaw(CFG.jbPre),
+      post: cloneJbRaw(CFG.jbPost),
       enabled: jbEnabled(),
       profileId: CFG.jbActiveProfile || '',
       label,
@@ -4322,7 +4341,7 @@ ${GUIDE}
     },
     jbnormalize() {
       if (!Array.isArray(CFG.jbPre) || !Array.isArray(CFG.jbPost)) {
-        return toast.error('前置区或后置区当前不是消息数组，无法规范化；请先修正配置。');
+        return toast.error('前置区或后置区当前不是消息数组，无法规范化；请先点「修复为空数组」。');
       }
       const result = normalizeJailbreakRoles(CFG.jbPre, CFG.jbPost);
       if (!result.changed) return toast.info('角色已经符合规则，无需调整');
@@ -4395,8 +4414,8 @@ ${GUIDE}
       const undo = S.jbUndo.pop();
       refreshJbUndoUi();
       if (!undo) return toast.info('没有可撤销的破限操作');
-      CFG.jbPre = cloneJbMessages(undo.pre);
-      CFG.jbPost = cloneJbMessages(undo.post);
+      CFG.jbPre = cloneJbRaw(undo.pre);
+      CFG.jbPost = cloneJbRaw(undo.post);
       if (typeof undo.enabled === 'boolean') CFG.jbEnabled = undo.enabled;
       if (typeof undo.profileId === 'string') {
         CFG.jbActiveProfile = undo.profileId;
@@ -4411,10 +4430,25 @@ ${GUIDE}
       syncJbProfileUi();
       toast.success(`已撤销：${undo.label}`);
     },
+    /** 0.26.0：把损坏的非数组消息区手动修复为空数组（只清空这一区，可撤销）。 */
+    jbfix(el) {
+      const kind = el.data('k');
+      if (kind !== 'pre' && kind !== 'post') return;
+      const key = kind === 'pre' ? 'jbPre' : 'jbPost';
+      const label = kind === 'pre' ? '前置区' : '后置区';
+      if (Array.isArray(CFG[key])) return toast.info(`${label}已经是消息数组，无需修复`);
+      pushJbUndo(`修复${label}`);
+      CFG[key] = [];
+      saveCfg();
+      invalidateJbPresetUpdate();
+      renderJb(kind);
+      toast.success(`已将${label}修复为空数组`);
+      logSet.info('破限消息区已修复为空数组', { kind });
+    },
     jbadd(el) {
       const kind = el.data('k');
       if (kind !== 'pre' && kind !== 'post') return;
-      if (!Array.isArray(jbRaw(kind))) return toast.error('该区域当前不是消息数组，无法添加；请先修正配置。');
+      if (!Array.isArray(jbRaw(kind))) return toast.error('该区域当前不是消息数组，无法添加；请先点「修复为空数组」。');
       const list = jbList(kind);
       if (list.length >= MAX_JB_MESSAGES) return toast.warning(`每个区域最多 ${MAX_JB_MESSAGES} 条消息，再多会明显推高 token`);
       list.push({ role: 'system', content: '' });
