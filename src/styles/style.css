@@ -1,5 +1,5 @@
 /**
- * 世界书编辑器 v0.24.0 · 业务样式
+ * 世界书编辑器 v0.25.0 · 业务样式
  * ------------------------------------------------------------------
  * 设计基底：本地 SillyTavern NVUI Kit v2.8.0。
  * 顶部 @import 必须位于所有业务规则之前（README §2.1.1）。
@@ -378,6 +378,11 @@
 /* 前置 / 后置条数摘要超限时用警示色（0.24.0） */
 #wbe-overlay .nvui-acc-summary.is-warn {
     color: var(--nvui-warn);
+}
+
+/* 破限页编辑 / 预览视图：预览视图隐藏消息卡片与管理卡，只留预览、token 估算与规则提示（0.25.0） */
+#wbe-overlay .wbe-jbview-preview .wbe-jb-edit-only {
+    display: none;
 }
 
 #wbe-overlay .wbe-grip:hover {
