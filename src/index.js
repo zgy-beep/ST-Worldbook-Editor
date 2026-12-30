@@ -32,7 +32,9 @@ captureGlobalErrors(getLogger().child('global'));
  * 控制台排障入口：可在 DevTools 里直接 `__wbeLog.exportText()` 取日志、
  * `__wbeLog.setLevel('debug')` 临时开详细日志；不替代设置页的图形入口。
  */
-function exposeLogHandle() {
+function exposeLogHandle(expectedGeneration = generation) {
+  // disable 之后异步启动链可能仍回包，不能再把排障句柄挂回全局
+  if (disabled || expectedGeneration !== generation) return;
   try { globalThis.__wbeLog = getLogger(); } catch { /* 忽略 */ }
 }
 
@@ -47,6 +49,7 @@ let started = false;
 let starting = null;
 let pendingOpen = false;
 let generation = 0;
+let disabled = false;
 
 let appReadySource = null;
 let appReadyEvent = 'app_ready';
@@ -149,6 +152,7 @@ async function ensureNVUI() {
   if (isNVUI(nvui)) return nvui;
   if (nvuiLoading) return nvuiLoading;
 
+  const expectedGeneration = generation;
   nvuiLoading = (async () => {
     const prior = peekGlobalNVUI();
     let loaded = null;
@@ -176,7 +180,7 @@ async function ensureNVUI() {
     nvui = loaded;
     log.info('本地 NVUI Kit 已加载', { version: loaded.version || null, kitVersion: KIT_VERSION });
     logKitSelfCheck(loaded);
-    exposeLogHandle();
+    exposeLogHandle(expectedGeneration);
     return nvui;
   })().finally(() => {
     nvuiLoading = null;
@@ -346,7 +350,7 @@ function start() {
   if (starting) return starting;
 
   const expectedGeneration = generation;
-  exposeLogHandle();
+  exposeLogHandle(expectedGeneration);
   log.info('开始启动扩展');
 
   const promise = (async () => {
@@ -447,6 +451,7 @@ async function openEditor() {
 
 async function cleanup() {
   generation += 1;
+  disabled = true;
   log.info('清理扩展实例（disable / pagehide）');
 
   clearMenuRetry();
@@ -555,6 +560,7 @@ async function cleanup() {
 
 /** manifest.json 的 hooks.activate。重复调用不会重复注册菜单或面板。 */
 export function init() {
+  disabled = false;
   if (appReady) return start();
 
   if (!registerAppReady()) {
