@@ -278,6 +278,8 @@ npm run test:browser
   `reorderJbPresetById` 写回 `CFG.jbCustomPresets` 并保留选中项；事件委托 `dragstart` / `dragover` / `dragleave` / `drop` / `dragend`；
   `renderJbPreview` 更新 `#wbe-jbtok`（开启：估算约 N tokens + 前置 / 后置拆分与字符数；关闭：提示不附加、不会发送）；样式在 `src/styles/style.css`（`.wbe-jborder` / `.wbe-jbpreset-row`）。
   测试：`test/jb-presets.test.mjs` 新增 2 项（共 29）、`ui-contract` 0.19.0 守卫、冒烟覆盖 token 随正文 / 开关变化与拖拽排序 / 清理；测试总数 182。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实自定义预设 2 个）：顺序卡片与列表可见，token 显示「估算约 937 tokens（前置 807 + 后置 130，共 902 字符）」；
+  关闭破限提示不附加 / 不会发送、重开恢复；拖拽换序后存储 / 列表 / 选中一致且拖拽样式清理，拖回并刷新确认持久化；验收前后设置一致，无扩展报错。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
