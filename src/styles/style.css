@@ -1,5 +1,5 @@
 /**
- * 世界书编辑器 v0.18.0 · 业务样式
+ * 世界书编辑器 v0.19.0 · 业务样式
  * ------------------------------------------------------------------
  * 设计基底：本地 SillyTavern NVUI Kit v2.8.0。
  * 顶部 @import 必须位于所有业务规则之前（README §2.1.1）。
@@ -304,6 +304,46 @@
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
+}
+
+/* 0.19.0：自定义预设拖拽顺序列表 */
+#wbe-overlay .wbe-jborder {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nvui-space-1);
+}
+
+#wbe-overlay .wbe-jbpreset-row {
+    display: flex;
+    align-items: center;
+    gap: var(--nvui-space-15);
+    padding: var(--nvui-space-1) var(--nvui-space-2);
+    border: 1px solid var(--nvui-line);
+    border-radius: var(--nvui-radius-sm);
+    background: var(--nvui-bg-2);
+    cursor: grab;
+}
+
+#wbe-overlay .wbe-jbpreset-row.on {
+    border-color: var(--nvui-accent);
+    background: var(--nvui-accent-bg);
+}
+
+#wbe-overlay .wbe-jbpreset-row.dragging {
+    opacity: 0.45;
+}
+
+#wbe-overlay .wbe-jbpreset-row.is-dragover {
+    border-color: var(--nvui-accent);
+    box-shadow: inset 0 var(--nvui-space-05) 0 var(--nvui-accent);
+}
+
+#wbe-overlay .wbe-jbpreset-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 #wbe-overlay .wbe-grip:hover {

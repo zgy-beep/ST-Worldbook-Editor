@@ -37,6 +37,7 @@ import {
   createCustomPreset,
   createJbProfile,
   deleteJbProfile,
+  estimateJailbreakTokens,
   findBuiltinPresetByName,
   findCustomPresetByName,
   findJbProfileByName,
@@ -50,6 +51,7 @@ import {
   readJbProfiles,
   renameCustomPreset,
   renameJbProfile,
+  reorderCustomPreset,
   sortPresetsByFavorites,
   toggleFavoritePreset,
   updateCustomPreset,
@@ -216,6 +218,8 @@ export function initializeEditor(runtime) {
     jbPresetSel: '',
     /** 当前下拉选中的命名配置 id（只在内存里；真正切换时才写 CFG.jbActiveProfile）。 */
     jbProfileSel: '',
+    /** 正在拖拽的自定义预设 id（只在内存里）。 */
+    jbDragId: '',
     /** 套用 / 清空前的编排快照栈，最多 5 步；只在内存里，刷新即清空。 */
     jbUndo: [],
     /** 正在等待确认的覆盖操作：{ kind: 'apply' | 'profile' | 'normalize' | 'clear', ... }。 */
@@ -2544,6 +2548,39 @@ ${GUIDE}
     const id = $('#wbe-jbpreset', root).val();
     return jbPresetList().find(preset => preset.id === id) || null;
   }
+  /** 自定义预设顺序列表：支持拖拽排序，损坏条目不展示；只影响自定义分组内的顺序。 */
+  function renderJbCustomOrder() {
+    const host = $('#wbe-jbcustom-order', root);
+    if (!host.length) return;
+    const list = readCustomPresets(CFG.jbCustomPresets);
+    if (!list.length) {
+      host.html('<p class="nvui-hint">还没有自定义预设：先用「保存为自定义预设」保存一套，再回来拖拽调整顺序。</p>');
+      return;
+    }
+    const selected = S.jbPresetSel || '';
+    host.html(list.map((preset, index) => `<div class="wbe-jbpreset-row${preset.id === selected ? ' on' : ''}" draggable="true" data-id="${esc(preset.id)}" data-index="${index}" title="按住拖拽调整顺序">
+      <span class="wbe-grip" aria-hidden="true">${ico('fa-grip-vertical')}</span>
+      <span class="wbe-jbpreset-name">${esc(preset.name)}</span>
+      <span class="nvui-hint">#${index + 1}</span>
+    </div>`).join(''));
+  }
+  /** 拖拽落点：把 draggedId 移动到 targetId 当前所在的有效列表下标。 */
+  function reorderJbPresetById(draggedId, targetId) {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    const list = readCustomPresets(CFG.jbCustomPresets);
+    const targetIndex = list.findIndex(preset => preset.id === targetId);
+    if (targetIndex < 0) return;
+    const result = reorderCustomPreset(CFG.jbCustomPresets, draggedId, targetIndex);
+    if (!result.ok) return toast.warning(result.error);
+    if (!result.moved) return;
+    CFG.jbCustomPresets = result.presets;
+    saveCfg();
+    const keep = selectedJbPreset()?.id || draggedId;
+    refreshJbPresetSelect(keep);
+    setJbPresetHint(selectedJbPreset());
+    logSet.info('自定义预设已拖拽排序', { to: targetIndex });
+    toast.success('已调整自定义预设顺序');
+  }
   function syncJbPresetUi() {
     const preset = selectedJbPreset();
     const canCustom = !!preset && !preset.builtin;
@@ -2581,6 +2618,7 @@ ${GUIDE}
       down.prop('disabled', atBottom)
         .attr('title', customIndex < 0 ? '内置预设不可排序' : (atBottom ? '已经在最后面' : '下移当前自定义预设'));
     }
+    renderJbCustomOrder();
     return preset;
   }
   function refreshJbPresetSelect(selectedId) {
@@ -3168,6 +3206,13 @@ ${GUIDE}
     const lint = lintJailbreakMessages(pre, post);
     box.html(rows.map((row, i) => `<div class="nvui-hint">${i + 1}. ${esc(row)}</div>`).join('')
       + lint.map(item => `<div class="nvui-hint">⚠ ${esc(item.message)}</div>`).join(''));
+    const est = estimateJailbreakTokens({ enabled: jbEnabled(), pre, post });
+    const tokBox = $('#wbe-jbtok', root);
+    if (tokBox.length) {
+      tokBox.text(est.enabled
+        ? `估算约 ${est.tokens} tokens（前置 ${est.pre} + 后置 ${est.post}，共 ${est.chars} 字符；按字符粗估，不含任务说明、文风、输出契约与重试提醒）`
+        : `破限已关闭：当前不附加前置 / 后置消息（已保存内容估算约 ${est.saved} tokens，不会发送）`);
+    }
   }
   function renderJb(kind) {
     const host = $(`#${jbRegion(kind).host}`, root);
@@ -3350,6 +3395,10 @@ ${GUIDE}
         <p class="nvui-hint" id="wbe-jbhint">套用会替换两个区域的现有内容，之后仍可自由编辑。</p>
         <div id="wbe-jbpreset-panel"></div>
         <div class="wbe-card wbe-card-info">
+          <div class="wbe-ln"><b>自定义预设顺序</b><span class="nvui-hint">拖拽调整顺序（也可用上方上移 / 下移）</span></div>
+          <div id="wbe-jbcustom-order" class="wbe-jborder"></div>
+        </div>
+        <div class="wbe-card wbe-card-info">
           <div class="wbe-ln"><b>命名配置（含启用开关）</b><span class="nvui-hint">可保存多套完整编排并随时切换</span></div>
           <div class="wbe-bar">
             <label class="wbe-mini wbe-mini-grow"><span>配置</span><select id="wbe-jbprofile" class="nvui-input">${jbProfileOptions(S.jbProfileSel)}</select></label>
@@ -3374,6 +3423,7 @@ ${GUIDE}
         <div class="wbe-card wbe-card-info">
           <div class="wbe-ln"><b>编排预览（只读）</b><span class="nvui-hint">按当前前置 / 后置消息计算的最终顺序</span></div>
           <div id="wbe-jbpreview"></div>
+          <p class="nvui-hint" id="wbe-jbtok"></p>
           <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-secondary" data-a="jbnormalize">${ico('fa-broom')}规范化角色</button><span class="nvui-hint">把白名单外的角色降级为 system；后置区只保留最后一条 assistant 预填充</span></div>
         </div>
         <div class="wbe-card wbe-card-accent">
@@ -4477,6 +4527,38 @@ ${GUIDE}
     root.on('change', '#wbe-jbprofile', function () {
       S.jbProfileSel = this.value || '';
       syncJbProfileUi();
+    });
+    // 0.19.0：自定义预设拖拽排序（HTML5 DnD；上移 / 下移按钮仍然保留）
+    root.on('dragstart', '.wbe-jbpreset-row', function (ev) {
+      const id = String($(this).data('id') || '');
+      if (!id) return;
+      S.jbDragId = id;
+      const dt = ev.originalEvent?.dataTransfer;
+      if (dt) { dt.effectAllowed = 'move'; dt.setData('text/plain', id); }
+      $(this).addClass('dragging');
+    });
+    root.on('dragover', '.wbe-jbpreset-row', function (ev) {
+      if (!S.jbDragId) return;
+      ev.preventDefault();
+      const dt = ev.originalEvent?.dataTransfer;
+      if (dt) dt.dropEffect = 'move';
+      $(this).addClass('is-dragover');
+    });
+    root.on('dragleave', '.wbe-jbpreset-row', function () {
+      $(this).removeClass('is-dragover');
+    });
+    root.on('drop', '.wbe-jbpreset-row', function (ev) {
+      ev.preventDefault();
+      const dt = ev.originalEvent?.dataTransfer;
+      const dragged = S.jbDragId || String(dt?.getData?.('text/plain') || '');
+      const targetId = String($(this).data('id') || '');
+      S.jbDragId = '';
+      $('.wbe-jbpreset-row', root).removeClass('dragging is-dragover');
+      if (dragged && targetId) reorderJbPresetById(dragged, targetId);
+    });
+    root.on('dragend', '.wbe-jbpreset-row', function () {
+      S.jbDragId = '';
+      $('.wbe-jbpreset-row', root).removeClass('dragging is-dragover');
     });
     root.on('input change', '.wbe-fedit :input, .wbe-fai :input, .wbe-fjb :input, .wbe-fset :input, .wbe-ftool :input', function (ev) {
       if (isRendering) return;
