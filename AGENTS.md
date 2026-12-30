@@ -382,6 +382,12 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **保存 / 更新预设与命名配置前的差异与摘要确认（0.28.0，2026-12-30）**：抽出 `jbDiffBlockHTML(label, cur, next)`（标题 + `${cur.length} 条 → ${next.length} 条` + `.wbe-difflist` 行或「内容没有变化。」），`renderJbDiff` 改用该函数；
+  `renderJbPresetPanel` save 模式加 `#wbe-jbpreset-summary`（`当前编排：前置 N 条 / 后置 M 条`），update 模式按 `pending.id` 取旧预设，展示 `#wbe-jbpreset-diff` 两块差异，无变化时提示「内容没有变化，更新不会改动任何内容。」；
+  `renderJbProfilePanel` save 模式加 `#wbe-jbprofile-summary`（含启用开关），update 模式取旧配置展示 `#wbe-jbprofile-diff`（启用开关变化行 `启用开关：开启/关闭 → 开启/关闭` + 两区差异），无变化时提示「内容与启用开关都没有变化，更新不会改动任何内容。」。
+  测试：`ui-contract` 0.28.0 守卫（`jbDiffBlockHTML` 函数体含 `jbDiffRows(cur, next)` 与 `esc(row)`、`renderJbDiff` 改用、两个面板的摘要 / 差异 / 无变化文案与 `enabledChanged`）、冒烟覆盖预设保存摘要、同名更新差异块与改写行、命名配置保存摘要、无变化提示、启用开关变化差异与取消不改数据；测试总数 199。
+  变异验证 8 项全部捕获（差异块不比较、行内容不转义、预设保存摘要缺失、预设更新不显示差异块、预设更新无变化提示缺失、命名配置更新不显示开关变化、命名配置更新无变化提示缺失、renderJbDiff 不走统一差异块）。
+  **守卫坑**：只断言模板字符串存在时，把 `enabledChanged` 改成 `false` 仍能通过，需同时断言 `const enabledChanged = !!old && oldOn !== nextOn;`。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

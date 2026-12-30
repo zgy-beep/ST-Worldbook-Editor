@@ -680,6 +680,31 @@ test('0.27.0 jailbreak message cards restore focus, selection and scroll after s
   assert.match(moveBody,/focusJbField\(kind, j, follow \? follow\.field : 'text'/);
 });
 
+test('0.28.0 preset and profile save/update panels show summary and diffs',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const blockBody=editor.match(/function jbDiffBlockHTML\(label, cur, next\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(blockBody,/const rows = jbDiffRows\(cur, next\)/);
+  assert.match(blockBody,/esc\(row\)/);
+  const diffBody=editor.match(/function renderJbDiff\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(diffBody,/jbDiffBlockHTML\('前置区（任务之前）', curPre, nextPre\)/);
+  assert.match(diffBody,/jbDiffBlockHTML\('后置区（输出契约之前）', curPost, nextPost\)/);
+  const presetBody=editor.match(/function renderJbPresetPanel\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.ok(presetBody.includes('id="wbe-jbpreset-summary"'));
+  assert.match(presetBody,/当前编排：前置 \$\{jbList\('pre'\)\.length\} 条 \/ 后置 \$\{jbList\('post'\)\.length\} 条/);
+  assert.match(presetBody,/id="wbe-jbpreset-diff"/);
+  assert.ok(presetBody.includes('内容没有变化，更新不会改动任何内容。'));
+  assert.match(presetBody,/jbDiffBlockHTML\('前置区（任务之前）', oldPre, nextPre\)/);
+  assert.match(presetBody,/jbDiffBlockHTML\('后置区（输出契约之前）', oldPost, nextPost\)/);
+  const profileBody=editor.match(/function renderJbProfilePanel\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.ok(profileBody.includes('id="wbe-jbprofile-summary"'));
+  assert.match(profileBody,/启用开关：\$\{jbEnabled\(\) \? '开启' : '关闭'\}/);
+  assert.match(profileBody,/id="wbe-jbprofile-diff"/);
+  assert.ok(profileBody.includes('内容与启用开关都没有变化，更新不会改动任何内容。'));
+  assert.match(profileBody,/const enabledChanged = !!old && oldOn !== nextOn;/);
+  assert.match(profileBody,/启用开关：\$\{oldOn \? '开启' : '关闭'\} → \$\{nextOn \? '开启' : '关闭'\}/);
+  assert.match(profileBody,/jbDiffBlockHTML\('前置区（任务之前）', oldPre, nextPre\)/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

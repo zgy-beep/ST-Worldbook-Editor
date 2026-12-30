@@ -837,9 +837,19 @@ try {
   // 同名保存：先取消（不改任何数据），再确认更新（不新建同名项）。
   await page.locator('#wbe-jbpre .wbe-jbtext').first().fill('更新候选内容');
   await page.locator('[data-a=jbsaveopen]').click();
+  assert.match(await page.locator('#wbe-jbpreset-summary').textContent(),
+    /当前编排：前置 \d+ 条 \/ 后置 \d+ 条/, '保存面板应显示当前编排摘要');
   await page.locator('#wbe-jbpreset-name').fill(customName);
   await page.locator('[data-a=jbsaveconfirm]').click();
   await page.locator('[data-a=jbupdateconfirm]').waitFor();
+  const updateDiff = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbpreset-diff')?.textContent || '',
+    rows: [...document.querySelectorAll('#wbe-jbpreset-diff .wbe-difflist li')].map(li => li.textContent),
+    blocks: document.querySelectorAll('#wbe-jbpreset-diff .wbe-ln').length,
+  }));
+  assert.equal(updateDiff.blocks, 2, '更新同名预设应展示前置 / 后置两块差异');
+  assert.match(updateDiff.text, /条 → /);
+  assert.ok(updateDiff.rows.some(row => /改写为/.test(row) && /更新候选内容/.test(row)), '更新面板应列出改写行');
   await page.locator('[data-a=jbpresetcancel]').click();
   const afterUpdateCancel = await page.evaluate(() => ({
     custom: structuredClone(settings.st_worldbook_editor.jbCustomPresets),
@@ -1268,11 +1278,29 @@ try {
   assert.equal(profileB.selected, profileB.id);
 
   await page.locator('[data-a=jbsaveprofile]').click();
+  assert.match(await page.locator('#wbe-jbprofile-summary').textContent(),
+    /当前编排：前置 \d+ 条 \/ 后置 \d+ 条 · 启用开关：关闭/, '命名配置保存面板应显示编排摘要与启用开关');
   await page.locator('#wbe-jbprofile-name').fill('配置 B');
   await page.locator('[data-a=jbsaveprofileconfirm]').click();
   await page.locator('[data-a=jbupdateprofileconfirm]').waitFor();
+  assert.match(await page.locator('#wbe-jbprofile-diff').textContent(),
+    /内容与启用开关都没有变化，更新不会改动任何内容。/, '同名配置无变化时应明确提示');
   await page.locator('[data-a=jbupdateprofileconfirm]').click();
   assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbProfiles.length), 2, '同名保存应走更新而不是新建');
+  // 0.28.0：启用开关变化时更新面板应列出开关差异；取消不改数据
+  await page.locator('#wbe-jbenabled').check();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === true);
+  await page.locator('[data-a=jbsaveprofile]').click();
+  await page.locator('#wbe-jbprofile-name').fill('配置 B');
+  await page.locator('[data-a=jbsaveprofileconfirm]').click();
+  await page.locator('[data-a=jbupdateprofileconfirm]').waitFor();
+  assert.match(await page.locator('#wbe-jbprofile-diff').textContent(), /启用开关：关闭 → 开启/,
+    '更新面板应列出启用开关变化');
+  await page.locator('[data-a=jbprofilecancel]').click();
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbProfiles.find(p => p.name === '配置 B').enabled), false,
+    '取消更新不得改动命名配置');
+  await page.locator('#wbe-jbenabled').uncheck();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === false);
 
   await page.locator('#wbe-jbprofile').selectOption(profileA.id);
   await page.locator('[data-a=jbapplyprofile]').click();
