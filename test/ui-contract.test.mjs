@@ -725,6 +725,23 @@ test('0.29.0 save status is surfaced globally with memory-only fallback',()=>{
   assert.match(cfgBody,/仅保存在内存（宿主没有保存接口）/);
 });
 
+test('0.30.0 jailbreak message typing debounces summary/preview refresh while saving immediately',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  assert.match(editor,/const JB_INPUT_DEBOUNCE_MS = 120;/);
+  assert.match(editor,/let jbSumTimer = null;/);
+  const scheduleBody=editor.match(/function scheduleJbSumRefresh\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(scheduleBody,/cancelJbSumRefresh\(\)/);
+  assert.match(scheduleBody,/setTimeout\(\(\) => \{[\s\S]*?refreshJbSum\(\);[\s\S]*?\}, JB_INPUT_DEBOUNCE_MS\)/);
+  const syncBody=editor.match(/function jbSync\(el, evType\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(syncBody,/list\[i\]\.content = el\.value;/);
+  assert.match(syncBody,/saveCfg\(\);\s*\n\s*invalidateJbPresetUpdate\(\);\s*\n\s*if \(evType === 'input'\) \{\s*\n\s*scheduleJbSumRefresh\(\);\s*\n\s*return;/);
+  const roleBranch=syncBody.match(/if \(el\.classList\.contains\('wbe-jbrole'\)\) \{[\s\S]*?return;\s*\n\s*\}/)?.[0] || '';
+  assert.match(roleBranch,/refreshJbSum\(\);/);
+  assert.match(editor,/jbSync\(this, ev\.type\)/);
+  const sumBody=editor.match(/function refreshJbSum\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(sumBody,/^function refreshJbSum\(\) \{\s*\n\s*cancelJbSumRefresh\(\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

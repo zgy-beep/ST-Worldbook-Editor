@@ -1233,7 +1233,20 @@ ${GUIDE}
     else if (n === 'newgroup') a.newGroup = el.value.trim();
     else if (n === 'newpos') a.newPos = el.value;
   }
-  function jbSync(el) {
+  /** 0.30.0：破限消息输入时摘要 / 预览 / token 估算与卡片徽标刷新去抖合并，保存仍立即生效。 */
+  const JB_INPUT_DEBOUNCE_MS = 120;
+  let jbSumTimer = null;
+  function cancelJbSumRefresh() {
+    if (jbSumTimer) { clearTimeout(jbSumTimer); jbSumTimer = null; }
+  }
+  function scheduleJbSumRefresh() {
+    cancelJbSumRefresh();
+    jbSumTimer = setTimeout(() => {
+      jbSumTimer = null;
+      refreshJbSum();
+    }, JB_INPUT_DEBOUNCE_MS);
+  }
+  function jbSync(el, evType) {
     if (el.id === 'wbe-jbenabled') {
       CFG.jbEnabled = !!el.checked;
       saveCfg();
@@ -1255,10 +1268,20 @@ ${GUIDE}
       if (v === 'accepted') list[i].role = 'accepted';
       else if (v === 'assistant') list[i].role = kind === 'post' ? 'assistant' : 'system';
       else list[i].role = v === 'user' ? 'user' : 'system';
-    } else list[i].content = el.value;
+      saveCfg();
+      refreshJbSum();
+      invalidateJbPresetUpdate();
+      return;
+    }
+    list[i].content = el.value;
+    // 输入：内容与保存立即生效（旧同名更新确认也立即失效），只把较重的摘要 / 预览刷新合并去抖
     saveCfg();
-    refreshJbSum();
     invalidateJbPresetUpdate();
+    if (evType === 'input') {
+      scheduleJbSumRefresh();
+      return;
+    }
+    refreshJbSum();
   }
 
   // ---------- 模板 / 设置 / 工具 ----------
@@ -3282,6 +3305,7 @@ ${GUIDE}
   // 渲染/操作层只认数组；原始值的类型留给保存校验报错，不在这里自动修复或清空。
   function jbList(kind) { const raw = jbRaw(kind); return Array.isArray(raw) ? raw : []; }
   function refreshJbSum() {
+    cancelJbSumRefresh();
     for (const kind of ['pre', 'post']) {
       const list = jbList(kind);
       const broken = !Array.isArray(jbRaw(kind));
@@ -4967,7 +4991,7 @@ ${GUIDE}
       // 审查区已搬到 AI 页，字段名仍以 audit 开头，先按名字路由回 toolSync。
       if (this.name && /^audit/.test(this.name)) return toolSync(this);
       if ($(this).closest('.wbe-fai').length) return aiSync(this);
-      if ($(this).closest('.wbe-fjb').length) return jbSync(this);
+      if ($(this).closest('.wbe-fjb').length) return jbSync(this, ev.type);
       if ($(this).closest('.wbe-fset').length) return ev.type === 'change' && cfgSync(this);
       if ($(this).closest('.wbe-ftool').length) return toolSync(this);
       if (this.classList.contains('wbe-chipin')) return;

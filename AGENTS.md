@@ -382,6 +382,12 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **破限消息输入去抖更新摘要与预览（0.30.0，2026-12-30）**：新增 `JB_INPUT_DEBOUNCE_MS = 120`、`jbSumTimer`、`cancelJbSumRefresh()`、`scheduleJbSumRefresh()`；
+  `jbSync(el, evType)` 的文本域分支立即 `saveCfg()` + `invalidateJbPresetUpdate()`，`evType === 'input'` 时只 `scheduleJbSumRefresh()`，`change` 立即 `refreshJbSum()`；角色下拉分支保持立即保存 + 刷新；委托调用点传 `ev.type`；
+  `refreshJbSum()` 开头 `cancelJbSumRefresh()`，结构操作 / 角色切换 / change 都会取消待定定时器。
+  测试：`ui-contract` 0.30.0 守卫（去抖常量、调度函数体、`jbSync` 输入 / 角色分支、调用点传参、`refreshJbSum` 取消定时器）、冒烟覆盖 input 后摘要 / 预览不立即变但保存立即生效、约 120ms 后刷新、change 立即刷新并取消旧定时器、输入刷新不重建卡片、清空清理；测试总数 201。
+  变异验证 7 项全部捕获（间隔改 0、调度不取消旧定时器、输入不去抖、输入不立即保存、调用点不传事件类型、refreshJbSum 不取消定时器、角色切换不立即刷新）。
+  **冒烟坑**：既有 0.23.0 / 0.24.0 场景在 `fill` / `dispatchEvent('input')` 后立刻读预览或摘要，改为等待去抖后的内容（`waitForFunction`）再断言；角色分支守卫要截取到 `return;` 为止，否则会误命中后续文本分支的 `refreshJbSum()`。
 - **保存 / 更新预设与命名配置前的差异与摘要确认（0.28.0，2026-12-30）**：抽出 `jbDiffBlockHTML(label, cur, next)`（标题 + `${cur.length} 条 → ${next.length} 条` + `.wbe-difflist` 行或「内容没有变化。」），`renderJbDiff` 改用该函数；
   `renderJbPresetPanel` save 模式加 `#wbe-jbpreset-summary`（`当前编排：前置 N 条 / 后置 M 条`），update 模式按 `pending.id` 取旧预设，展示 `#wbe-jbpreset-diff` 两块差异，无变化时提示「内容没有变化，更新不会改动任何内容。」；
   `renderJbProfilePanel` save 模式加 `#wbe-jbprofile-summary`（含启用开关），update 模式取旧配置展示 `#wbe-jbprofile-diff`（启用开关变化行 `启用开关：开启/关闭 → 开启/关闭` + 两区差异），无变化时提示「内容与启用开关都没有变化，更新不会改动任何内容。」。

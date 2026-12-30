@@ -2111,7 +2111,8 @@ try {
   await page.locator('#wbe-jbpost .wbe-jbrole').last().selectOption('assistant');
   await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('最后预填充');
   await page.locator('#wbe-jbpost .wbe-jbtext').last().dispatchEvent('input');
-  await page.waitForFunction(() => /末尾预填充/.test(document.querySelector('#wbe-jbpreview')?.textContent || ''));
+  // 0.30.0：输入刷新去抖约 120ms，等待最新内容（最后预填充）进入预览后再读徽标
+  await page.waitForFunction(() => /最后预填充/.test(document.querySelector('#wbe-jbpreview')?.textContent || ''));
   const badgePreview = await page.evaluate(() => ({
     text: document.querySelector('#wbe-jbpreview')?.textContent || '',
     tags: [...document.querySelectorAll('#wbe-jbpreview .wbe-jbtag')].map(t => t.textContent),
@@ -2241,6 +2242,7 @@ try {
   for (let i = 0; i < 6; i += 1) await page.locator('[data-a=jbadd][data-k=pre]').click();
   await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 6);
   await page.locator('#wbe-jbpre .wbe-jbtext').last().fill('最后一条');
+  await page.waitForFunction(() => document.querySelector('#wbe-jbpresum')?.textContent === '1 条');
   const limitUi = await page.evaluate(() => ({
     sum: document.querySelector('#wbe-jbpresum')?.textContent,
     warn: document.querySelector('#wbe-jbpresum')?.classList.contains('is-warn'),
@@ -2603,6 +2605,55 @@ try {
     && settings.st_worldbook_editor.jbPost.length === 0);
   assert.equal(await page.locator('#wbe-jbsavemsg').textContent(), '已提交保存（宿主去抖）');
   assert.equal(await page.locator('#wbe-jbsavemsg').evaluate(el => el.classList.contains('is-warn')), false);
+
+  // 0.30.0：破限消息输入去抖更新摘要 / 预览（保存仍立即生效）
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 1);
+  assert.equal(await page.locator('#wbe-jbpresum').textContent(), '未设置');
+  const debounceStart = await page.evaluate(() => {
+    const ta = document.querySelector('#wbe-jbpre .wbe-jbtext[data-i="0"]');
+    ta.value = '去抖内容';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    return {
+      sumNow: document.querySelector('#wbe-jbpresum')?.textContent || '',
+      previewNow: document.querySelector('#wbe-jbpreview')?.textContent || '',
+      savedNow: settings.st_worldbook_editor.jbPre[0].content,
+    };
+  });
+  assert.equal(debounceStart.sumNow, '未设置', '输入后摘要应等去抖刷新');
+  assert.equal(debounceStart.previewNow.includes('去抖内容'), false, '输入后预览应等去抖刷新');
+  assert.equal(debounceStart.savedNow, '去抖内容', '内容保存应立即生效');
+  await page.waitForFunction(() => document.querySelector('#wbe-jbpresum')?.textContent === '1 条');
+  await page.waitForFunction(() => (document.querySelector('#wbe-jbpreview')?.textContent || '').includes('去抖内容'));
+  // change 立即刷新并取消待定定时器
+  const changeNow = await page.evaluate(() => {
+    const ta = document.querySelector('#wbe-jbpre .wbe-jbtext[data-i="0"]');
+    ta.value = '立即刷新';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.dispatchEvent(new Event('change', { bubbles: true }));
+    return {
+      previewNow: document.querySelector('#wbe-jbpreview')?.textContent || '',
+      savedNow: settings.st_worldbook_editor.jbPre[0].content,
+    };
+  });
+  assert.ok(changeNow.previewNow.includes('立即刷新'), 'change 应立即刷新预览');
+  assert.equal(changeNow.previewNow.includes('去抖内容'), false);
+  assert.equal(changeNow.savedNow, '立即刷新');
+  await page.waitForTimeout(200);
+  const afterDebounce = await page.evaluate(() => ({
+    preview: document.querySelector('#wbe-jbpreview')?.textContent || '',
+    saved: settings.st_worldbook_editor.jbPre[0].content,
+    cards: document.querySelectorAll('#wbe-jbpre .wbe-jbmsg').length,
+  }));
+  assert.ok(afterDebounce.preview.includes('立即刷新'), '待定定时器取消后不应被旧输入覆盖');
+  assert.equal(afterDebounce.saved, '立即刷新');
+  assert.equal(afterDebounce.cards, 1, '输入刷新不得重建卡片');
+  // 清理
+  await page.locator('[data-a=jbclear]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
+    && settings.st_worldbook_editor.jbPost.length === 0);
 
   // G12：世界书绑定可视化（fixture 提供角色卡 / 聊天绑定 API）
   const clickTab = async key => {
