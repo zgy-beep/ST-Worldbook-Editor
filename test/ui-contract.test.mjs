@@ -432,6 +432,27 @@ test('0.15.0 audit report persistence is bound to source book and fingerprints',
   assert.match(editor,/const sameBook = String\(S\.audit\.report\?\.meta\?\.book \?\? ''\) === String\(S\.book\);/);
 });
 
+test('0.16.0 preset favorites and custom preset ordering are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const presets=read('src/jb-presets.js');
+  const runtime=read('src/runtime.js');
+  assert.match(runtime,/jbFavorites: \[\]/);
+  assert.match(presets,/export const JB_FAVORITES_MAX = 50/);
+  for(const fn of ['normalizeFavoritePresetIds','toggleFavoritePreset','sortPresetsByFavorites','moveCustomPreset']) {
+    assert.match(presets,new RegExp(`export function ${fn}\\(`));
+  }
+  for(const token of [
+    'jbfav','jbmovepreset','wbe-jbfav','wbe-jbmoveup','wbe-jbmovedown',
+    'toggleFavoritePreset','sortPresetsByFavorites','moveCustomPreset','normalizeFavoritePresetIds','jbFavorites',
+  ]) {
+    assert.ok(editor.includes(token),`缺少 ${token}`);
+  }
+  // 收藏只影响下拉排序，不改写自定义预设存储顺序；删除预设要同步清理收藏 id
+  assert.match(editor,/sortPresetsByFavorites\(list\.filter\(preset => preset\.builtin\), fav\)/);
+  assert.match(editor,/sortPresetsByFavorites\(list\.filter\(preset => !preset\.builtin\), fav\)/);
+  assert.match(editor,/if \(favs\.includes\(id\)\) CFG\.jbFavorites = favs\.filter\(item => item !== id\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

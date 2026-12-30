@@ -450,6 +450,85 @@ export function normalizeJailbreakRoles(pre, post) {
   return { pre: nextPre, post: nextPost, changed: changes.length, changes };
 }
 
+/* ---------------------- 破限预设收藏与自定义预设排序 ---------------------- */
+
+export const JB_FAVORITES_MAX = 50;
+
+/** 校验并清洗收藏 id 列表：只接受 builtin:/custom: 前缀，去重、保序、截断上限。 */
+export function normalizeFavoritePresetIds(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const id of value) {
+    if (!isBuiltinPresetId(id) && !isCustomPresetId(id)) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= JB_FAVORITES_MAX) break;
+  }
+  return out;
+}
+
+/** 收藏 / 取消收藏某个预设（内置或自定义）。返回新数组与当前状态，不修改入参。 */
+export function toggleFavoritePreset(value, id) {
+  if (!isBuiltinPresetId(id) && !isCustomPresetId(id)) {
+    return { ok: false, error: '预设标识无效，无法收藏。' };
+  }
+  const list = normalizeFavoritePresetIds(value);
+  const index = list.indexOf(id);
+  if (index >= 0) {
+    list.splice(index, 1);
+    return { ok: true, favorites: list, active: false };
+  }
+  if (list.length >= JB_FAVORITES_MAX) {
+    return { ok: false, error: `收藏数量已达上限（${JB_FAVORITES_MAX} 个），请先取消一些收藏。` };
+  }
+  list.push(id);
+  return { ok: true, favorites: list, active: true };
+}
+
+/** 稳定排序：收藏的预设排到前面，其余保持原顺序（不修改入参）。 */
+export function sortPresetsByFavorites(presets, favorites) {
+  const list = Array.isArray(presets) ? presets.slice() : [];
+  const fav = new Set(normalizeFavoritePresetIds(favorites));
+  if (!fav.size) return list;
+  return [
+    ...list.filter(preset => preset && fav.has(preset.id)),
+    ...list.filter(preset => !preset || !fav.has(preset.id)),
+  ];
+}
+
+/**
+ * 上移 / 下移自定义预设：只改顺序，保留 id / 内容 / 未知字段与损坏条目。
+ * 只在有效自定义预设之间交换，损坏条目留在原下标，不会被顺手清掉。
+ */
+export function moveCustomPreset(presets, id, direction) {
+  if (!Array.isArray(presets)) return { ok: false, error: '自定义预设数据异常，未调整，请先修复。' };
+  if (!isCustomPresetId(id)) return { ok: false, error: '内置预设不可排序。' };
+  if (direction !== 'up' && direction !== 'down') return { ok: false, error: '不支持的排序方向。' };
+  const next = cloneDeep(presets);
+  const positions = [];
+  const seen = new Set();
+  for (let i = 0; i < next.length; i += 1) {
+    const item = next[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    if (!isCustomPresetId(item.id) || seen.has(item.id)) continue;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!name || !validateJbDraft(item.pre, item.post).ok) continue;
+    seen.add(item.id);
+    positions.push(i);
+  }
+  const posIndex = positions.findIndex(pos => next[pos].id === id);
+  if (posIndex < 0) return { ok: false, error: '要排序的自定义预设不存在或数据无效。' };
+  const target = direction === 'up' ? posIndex - 1 : posIndex + 1;
+  if (target < 0 || target >= positions.length) {
+    return { ok: true, moved: false, presets: next, reason: direction === 'up' ? '已经在最前面' : '已经在最后面' };
+  }
+  const a = positions[posIndex], b = positions[target];
+  [next[a], next[b]] = [next[b], next[a]];
+  return { ok: true, moved: true, presets: next };
+}
+
 /* ---------------------- 破限自定义预设 JSON 导入导出 ---------------------- */
 
 export const PRESET_BUNDLE_KIND = 'wbe-jb-presets';

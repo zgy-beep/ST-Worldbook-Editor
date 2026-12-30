@@ -5,6 +5,7 @@ import { buildMessages } from '../src/ai-prompts.js';
 import {
   BUILTIN_JB_PRESETS,
   CONFIG_SCHEMA_VERSION,
+  JB_FAVORITES_MAX,
   MAX_IMPORT_PRESETS,
   MAX_JB_MESSAGES,
   MAX_PRESET_NAME_CODE_POINTS,
@@ -17,9 +18,13 @@ import {
   findCustomPresetByName,
   lintJailbreakMessages,
   mergeImportedPresets,
+  moveCustomPreset,
+  normalizeFavoritePresetIds,
   normalizeJailbreakRoles,
   readCustomPresets,
   renameCustomPreset,
+  sortPresetsByFavorites,
+  toggleFavoritePreset,
   updateCustomPreset,
   validateConfigBundle,
   validateJbDraft,
@@ -447,4 +452,71 @@ test('mergeImportedPresets：追加新 id、跳过同名与内置同名、保留
   const broken = mergeImportedPresets('corrupt', imported);
   assert.equal(broken.ok, false);
   assert.match(broken.error, /数据异常/);
+});
+
+test('收藏预设：白名单清洗、去重保序、上限与切换不改入参', () => {
+  const raw = ['builtin:basic', 'bad', 'custom:a', 'builtin:basic', null, 'custom:a'];
+  assert.deepEqual(normalizeFavoritePresetIds(raw), ['builtin:basic', 'custom:a']);
+  assert.deepEqual(normalizeFavoritePresetIds('x'), []);
+  const many = Array.from({ length: JB_FAVORITES_MAX + 5 }, (_, i) => 'custom:' + i);
+  assert.equal(normalizeFavoritePresetIds(many).length, JB_FAVORITES_MAX, '超上限收藏应截断');
+
+  const input = ['builtin:basic'];
+  const added = toggleFavoritePreset(input, 'custom:new');
+  assert.equal(added.ok, true);
+  assert.equal(added.active, true);
+  assert.deepEqual(added.favorites, ['builtin:basic', 'custom:new']);
+  assert.deepEqual(input, ['builtin:basic'], '不得修改入参数组');
+  const removed = toggleFavoritePreset(added.favorites, 'builtin:basic');
+  assert.equal(removed.active, false);
+  assert.deepEqual(removed.favorites, ['custom:new']);
+  assert.equal(toggleFavoritePreset([], 'bad').ok, false);
+  assert.equal(toggleFavoritePreset([], 'custom:').ok, false, '空自定义 id 无效');
+  const full = Array.from({ length: JB_FAVORITES_MAX }, (_, i) => 'custom:' + i);
+  const over = toggleFavoritePreset(full, 'custom:extra');
+  assert.equal(over.ok, false);
+  assert.match(over.error, /上限/);
+});
+
+test('sortPresetsByFavorites 稳定置顶收藏且不修改入参', () => {
+  const presets = [
+    { id: 'builtin:basic', name: 'A' },
+    { id: 'builtin:adult', name: 'B' },
+    { id: 'builtin:confirm', name: 'C' },
+  ];
+  const sorted = sortPresetsByFavorites(presets, ['builtin:confirm', 'builtin:adult']);
+  assert.deepEqual(sorted.map(p => p.id), ['builtin:adult', 'builtin:confirm', 'builtin:basic'], '收藏项置顶并保持原顺序');
+  assert.deepEqual(presets.map(p => p.id), ['builtin:basic', 'builtin:adult', 'builtin:confirm'], '不得修改入参');
+  assert.deepEqual(sortPresetsByFavorites(presets, ['bad']).map(p => p.id), ['builtin:basic', 'builtin:adult', 'builtin:confirm']);
+  assert.deepEqual(sortPresetsByFavorites(null, []), []);
+});
+
+test('moveCustomPreset 只调整有效自定义预设顺序并保留未知字段与损坏条目', () => {
+  const presets = [
+    { id: 'custom:a', name: 'A', pre: region(1), post: [], keep: 1 },
+    { id: 'custom:broken', name: '坏', pre: 'bad', post: [] },
+    { id: 'custom:b', name: 'B', pre: region(1), post: [] },
+    { id: 'custom:c', name: 'C', pre: region(1), post: [] },
+  ];
+  const before = JSON.stringify(presets);
+  const up = moveCustomPreset(presets, 'custom:b', 'up');
+  assert.equal(up.ok, true);
+  assert.equal(up.moved, true);
+  assert.deepEqual(up.presets.map(p => p.id), ['custom:b', 'custom:broken', 'custom:a', 'custom:c'], '损坏条目留在原下标');
+  assert.equal(up.presets[2].keep, 1, '未知字段随预设移动');
+  assert.equal(JSON.stringify(presets), before, '不得修改入参数组');
+  const down = moveCustomPreset(up.presets, 'custom:b', 'down');
+  assert.deepEqual(down.presets.map(p => p.id), ['custom:a', 'custom:broken', 'custom:b', 'custom:c']);
+  const top = moveCustomPreset(presets, 'custom:a', 'up');
+  assert.equal(top.ok, true);
+  assert.equal(top.moved, false);
+  assert.match(top.reason, /最前面/);
+  const bottom = moveCustomPreset(presets, 'custom:c', 'down');
+  assert.equal(bottom.moved, false);
+  assert.match(bottom.reason, /最后面/);
+  assert.equal(moveCustomPreset(presets, 'builtin:basic', 'up').ok, false);
+  assert.equal(moveCustomPreset(presets, 'custom:broken', 'up').ok, false, '损坏条目不参与排序');
+  assert.equal(moveCustomPreset(presets, 'custom:missing', 'up').ok, false);
+  assert.equal(moveCustomPreset(presets, 'custom:a', 'left').ok, false);
+  assert.equal(moveCustomPreset('corrupt', 'custom:a', 'up').ok, false);
 });

@@ -1081,6 +1081,79 @@ try {
   assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbPre.length), 1, '应恢复原始编排');
   assert.equal(await page.locator('#wbe-jbpre .wbe-jbmsg').count(), 1, 'DOM 卡片应与恢复后的编排一致');
 
+  // 0.16.0：破限预设收藏与自定义预设排序
+  await page.locator('#wbe-jbpreset').selectOption('builtin:adult');
+  await page.locator('[data-a=jbfav]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbFavorites?.includes('builtin:adult'));
+  const favBuiltin = await page.evaluate(() => ({
+    favorites: structuredClone(settings.st_worldbook_editor.jbFavorites),
+    first: document.querySelector('#wbe-jbpreset optgroup[label="内置预设"] option')?.value,
+    selected: document.querySelector('#wbe-jbpreset').value,
+    pressed: document.querySelector('#wbe-jbfav').getAttribute('aria-pressed'),
+    label: document.querySelector('#wbe-jbfav').textContent.trim(),
+  }));
+  assert.deepEqual(favBuiltin.favorites, ['builtin:adult']);
+  assert.equal(favBuiltin.first, 'builtin:adult', '收藏的内置预设应排在内置分组最前');
+  assert.equal(favBuiltin.selected, 'builtin:adult', '收藏后仍选中当前预设');
+  assert.equal(favBuiltin.pressed, 'true');
+  assert.match(favBuiltin.label, /取消收藏/);
+  await page.locator('[data-a=jbfav]').click();
+  await page.waitForFunction(() => (settings.st_worldbook_editor.jbFavorites || []).length === 0);
+  assert.equal(await page.evaluate(() => document.querySelector('#wbe-jbpreset optgroup[label="内置预设"] option')?.value), 'builtin:basic',
+    '取消收藏后内置预设恢复原顺序');
+
+  await page.locator('[data-a=jbsaveopen]').click();
+  await page.locator('#wbe-jbpreset-name').fill('验收第二预设');
+  await page.locator('[data-a=jbsaveconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets?.length === 2);
+  const sortInfo = await page.evaluate(name => ({
+    firstId: [...document.querySelectorAll('#wbe-jbpreset option')].find(o => o.textContent === name)?.value,
+    secondId: settings.st_worldbook_editor.jbCustomPresets.find(p => p.name === '验收第二预设')?.id,
+    order: settings.st_worldbook_editor.jbCustomPresets.map(p => p.name),
+  }), customName);
+  assert.match(sortInfo.secondId, /^custom:/);
+  assert.deepEqual(sortInfo.order, [customName, '验收第二预设']);
+  await page.locator('#wbe-jbpreset').selectOption(sortInfo.secondId);
+  await page.locator('[data-a=jbmovepreset][data-d=up]').click();
+  await page.waitForFunction(name => settings.st_worldbook_editor.jbCustomPresets?.[0]?.name === name, '验收第二预设');
+  const movedUp = await page.evaluate(() => ({
+    order: settings.st_worldbook_editor.jbCustomPresets.map(p => p.name),
+    selected: document.querySelector('#wbe-jbpreset option:checked')?.textContent,
+    upDisabled: document.querySelector('#wbe-jbmoveup').disabled,
+    downDisabled: document.querySelector('#wbe-jbmovedown').disabled,
+  }));
+  assert.deepEqual(movedUp.order, ['验收第二预设', customName]);
+  assert.equal(movedUp.selected, '验收第二预设', '排序后仍选中同一预设');
+  assert.equal(movedUp.upDisabled, true, '已在最前时上移应禁用');
+  assert.equal(movedUp.downDisabled, false);
+  // 收藏排在后面的自定义预设：下拉置顶但不得改写自定义数组存储顺序
+  await page.locator('#wbe-jbpreset').selectOption(sortInfo.firstId);
+  await page.locator('[data-a=jbfav]').click();
+  await page.waitForFunction(id => settings.st_worldbook_editor.jbFavorites?.includes(id), sortInfo.firstId);
+  const favCustom = await page.evaluate(() => ({
+    order: settings.st_worldbook_editor.jbCustomPresets.map(p => p.name),
+    options: [...document.querySelectorAll('#wbe-jbpreset optgroup[label="自定义预设"] option')].map(o => o.textContent),
+  }));
+  assert.deepEqual(favCustom.order, ['验收第二预设', customName], '收藏不应改写自定义预设存储顺序');
+  assert.deepEqual(favCustom.options, [customName, '验收第二预设'], '收藏的自定义预设应在分组内置顶');
+  // 下移回原位；再收藏后删除第二个预设，收藏 id 必须同步清理
+  await page.locator('#wbe-jbpreset').selectOption(sortInfo.secondId);
+  await page.locator('[data-a=jbmovepreset][data-d=down]').click();
+  await page.waitForFunction(name => settings.st_worldbook_editor.jbCustomPresets?.[1]?.name === name, '验收第二预设');
+  assert.deepEqual(await page.evaluate(() => settings.st_worldbook_editor.jbCustomPresets.map(p => p.name)), [customName, '验收第二预设']);
+  await page.locator('[data-a=jbfav]').click();
+  await page.waitForFunction(id => settings.st_worldbook_editor.jbFavorites?.includes(id), sortInfo.secondId);
+  await page.locator('[data-a=jbdelopen]').click();
+  await page.locator('[data-a=jbdelconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets?.length === 1);
+  const afterSortDelete = await page.evaluate(() => ({
+    favorites: settings.st_worldbook_editor.jbFavorites || [],
+    names: settings.st_worldbook_editor.jbCustomPresets.map(p => p.name),
+  }));
+  assert.deepEqual(afterSortDelete.names, [customName]);
+  assert.equal(afterSortDelete.favorites.includes(sortInfo.secondId), false, '删除自定义预设必须同步清理它的收藏 id');
+  assert.equal(afterSortDelete.favorites.includes(sortInfo.firstId), true, '其它预设的收藏应保留');
+
   // 异常 jbCustomPresets：提示可理解错误、原值保持、不新增；随后恢复 fixture。
   const originalCustomPresets = await page.evaluate(() =>
     structuredClone(settings.st_worldbook_editor.jbCustomPresets));

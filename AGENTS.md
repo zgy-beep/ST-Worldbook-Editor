@@ -238,6 +238,17 @@ npm run test:browser
   `restoreSavedAuditIfAny()` 在首次 `loadBooks` 后恢复，状态「已恢复上次审查报告：…」，元信息标「已本地保存（刷新可恢复）」；
   `clearSavedAudit()` 在 `runAudit` 开始与 `clearAudit` 清掉旧留存；切书后旧报告不再渲染跳转按钮（`sameBook`）。
   测试：`audit-report.test.mjs` 新增 4 项（共 18）、`ui-contract` 0.15.0 守卫、冒烟覆盖留存快照 / 重新启用恢复 / 清除 / 取消清旧留存；测试总数 170。
+  实机验收（ST 1.19.0，真实世界书 19 条）：注入合成留存报告后刷新，恢复状态 / 来源书 / 送审条数正确且可继续修复；清除报告同步清空留存；
+  指纹指向缺失条目的留存刷新后判失效、修复与应用按钮为 0；未调用真实模型、未改世界书、验收后恢复原始设置，无扩展报错。
+
+- **破限预设收藏与自定义预设排序（0.16.0，2026-12-30）**：`DEFAULT_SETTINGS` 新增 `jbFavorites: []`；`src/jb-presets.js` 新增
+  `JB_FAVORITES_MAX = 50`、`normalizeFavoritePresetIds`（白名单 / 去重 / 上限）、`toggleFavoritePreset`、
+  `sortPresetsByFavorites`（稳定置顶收藏，不改入参）、`moveCustomPreset`（只交换有效自定义预设，损坏条目留在原下标、未知字段随动）。
+  UI：`#wbe-jbfav` / `data-a="jbfav"`（aria-pressed + 文案切换），`#wbe-jbmoveup|#wbe-jbmovedown` / `data-a="jbmovepreset"`，
+  到达首尾禁用；`jbPresetOptions` 用收藏排序两个分组，选项文字不变；`deleteJbPreset` 同步清理被删预设的收藏 id；
+  启动时用 `normalizeFavoritePresetIds` 清洗 `CFG.jbFavorites`。
+  测试：`test/jb-presets.test.mjs` 新增 3 项（共 24）、`ui-contract` 0.16.0 守卫、冒烟覆盖收藏内置 / 取消收藏 / 保存第二预设 / 上移下移 /
+  收藏置顶不改存储顺序 / 删除清理收藏；测试总数 174。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

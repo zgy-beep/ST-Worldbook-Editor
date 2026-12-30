@@ -37,9 +37,13 @@ import {
   findBuiltinPresetByName,
   findCustomPresetByName,
   mergeImportedPresets,
+  moveCustomPreset,
+  normalizeFavoritePresetIds,
   normalizeJailbreakRoles,
   readCustomPresets,
   renameCustomPreset,
+  sortPresetsByFavorites,
+  toggleFavoritePreset,
   updateCustomPreset,
   validateConfigBundle,
   validateJbDraft,
@@ -228,6 +232,8 @@ export function initializeEditor(runtime) {
   if (CFG.groupFlt) S.groupFlt = CFG.groupFlt;
   // P1：记住上次选的范围。只恢复白名单里的值，避免旧存档 / 手改配置带进脏值。
   if (AI_SCOPES.includes(CFG.aiScope)) S.ai.scope = CFG.aiScope;
+  // 破限预设收藏：白名单清洗，防止旧存档 / 手改配置带入脏值
+  CFG.jbFavorites = normalizeFavoritePresetIds(CFG.jbFavorites);
   S.limit = 300;
 
   // ---------- 字段适配：兼容「扁平」与「strategy/position 嵌套」两种条目结构 ----------
@@ -2491,15 +2497,19 @@ ${GUIDE}
       ...readCustomPresets(CFG.jbCustomPresets).map(preset => ({ ...preset, builtin: false })),
     ];
   }
+  function jbFavorites() {
+    return normalizeFavoritePresetIds(CFG.jbFavorites);
+  }
   function jbPresetOptions(selectedId) {
     const list = jbPresetList();
     if (!list.length) return '';
     const selected = list.some(preset => preset.id === selectedId) ? selectedId : list[0].id;
+    const fav = jbFavorites();
     const group = (label, presets) => (presets.length
       ? `<optgroup label="${esc(label)}">${presets.map(preset => `<option value="${esc(preset.id)}"${preset.id === selected ? ' selected' : ''}>${esc(preset.name)}</option>`).join('')}</optgroup>`
       : '');
-    return group('内置预设', list.filter(preset => preset.builtin))
-      + group('自定义预设', list.filter(preset => !preset.builtin));
+    return group('内置预设', sortPresetsByFavorites(list.filter(preset => preset.builtin), fav))
+      + group('自定义预设', sortPresetsByFavorites(list.filter(preset => !preset.builtin), fav));
   }
   function selectedJbPreset() {
     const id = $('#wbe-jbpreset', root).val();
@@ -2517,6 +2527,30 @@ ${GUIDE}
     if (ren.length) {
       ren.prop('disabled', !canCustom)
         .attr('title', canCustom ? '重命名当前选中的自定义预设' : '内置预设不可重命名');
+    }
+    const favBtn = $('#wbe-jbfav', root);
+    if (favBtn.length) {
+      const active = !!preset && jbFavorites().includes(preset.id);
+      favBtn.prop('disabled', !preset)
+        .attr('aria-pressed', active ? 'true' : 'false')
+        .attr('title', active ? '取消收藏当前预设（收藏项排在分组前面）' : '收藏当前预设（收藏项排在分组前面）')
+        .toggleClass('is-secondary', active)
+        .toggleClass('is-ghost', !active)
+        .html(`${ico('fa-star')}${active ? '取消收藏' : '收藏'}`);
+    }
+    const customOrder = readCustomPresets(CFG.jbCustomPresets).map(item => item.id);
+    const customIndex = canCustom ? customOrder.indexOf(preset.id) : -1;
+    const up = $('#wbe-jbmoveup', root);
+    if (up.length) {
+      const atTop = customIndex <= 0;
+      up.prop('disabled', customIndex < 0 || atTop)
+        .attr('title', customIndex < 0 ? '内置预设不可排序' : (atTop ? '已经在最前面' : '上移当前自定义预设'));
+    }
+    const down = $('#wbe-jbmovedown', root);
+    if (down.length) {
+      const atBottom = customIndex < 0 || customIndex >= customOrder.length - 1;
+      down.prop('disabled', atBottom)
+        .attr('title', customIndex < 0 ? '内置预设不可排序' : (atBottom ? '已经在最后面' : '下移当前自定义预设'));
     }
     return preset;
   }
@@ -2799,6 +2833,8 @@ ${GUIDE}
       return;
     }
     const [removed] = list.splice(index, 1);
+    const favs = jbFavorites();
+    if (favs.includes(id)) CFG.jbFavorites = favs.filter(item => item !== id);
     saveCfg();
     resetJbPresetUi();
     renderJbPresetPanel();
@@ -3003,6 +3039,9 @@ ${GUIDE}
         <div class="wbe-bar">
           <button type="button" id="wbe-jbrenamecustom" class="nvui-btn is-sm is-ghost" data-a="jbrenameopen"${canCustom ? '' : ' disabled'} title="${canCustom ? '重命名当前选中的自定义预设' : '内置预设不可重命名'}">${ico('fa-pen')}重命名自定义预设</button>
           <button type="button" id="wbe-jbdelcustom" class="nvui-btn is-sm is-ghost" data-a="jbdelopen"${canCustom ? '' : ' disabled'} title="${canCustom ? '删除当前选中的自定义预设' : '内置预设不可删除'}">${ico('fa-trash')}删除自定义预设</button>
+          <button type="button" id="wbe-jbfav" class="nvui-btn is-sm is-ghost" data-a="jbfav" aria-pressed="false" title="收藏当前预设（收藏项排在分组前面）">${ico('fa-star')}收藏</button>
+          <button type="button" id="wbe-jbmoveup" class="nvui-btn is-sm is-ghost" data-a="jbmovepreset" data-d="up" title="内置预设不可排序">${ico('fa-arrow-up')}上移</button>
+          <button type="button" id="wbe-jbmovedown" class="nvui-btn is-sm is-ghost" data-a="jbmovepreset" data-d="down" title="内置预设不可排序">${ico('fa-arrow-down')}下移</button>
           <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbimport">${ico('fa-file-import')}导入预设 JSON</button>
           <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbexport">${ico('fa-file-export')}导出预设 JSON</button>
         </div>
@@ -3535,6 +3574,32 @@ ${GUIDE}
     jbdelconfirm: deleteJbPreset,
     jbrenameopen: openJbPresetRename,
     jbrenameconfirm: renameJbPreset,
+    jbfav() {
+      const preset = selectedJbPreset();
+      if (!preset) return toast.warning('请先选择一个预设');
+      const result = toggleFavoritePreset(CFG.jbFavorites, preset.id);
+      if (!result.ok) return toast.warning(result.error);
+      CFG.jbFavorites = result.favorites;
+      saveCfg();
+      refreshJbPresetSelect(preset.id);
+      setJbPresetHint(preset);
+      logSet.info('破限预设收藏已切换', { id: preset.id, active: result.active });
+      toast.success(result.active ? `已收藏「${preset.name}」` : `已取消收藏「${preset.name}」`);
+    },
+    jbmovepreset(el) {
+      const preset = selectedJbPreset();
+      if (!preset) return toast.warning('请先选择一个自定义预设');
+      const direction = el.data('d') === 'down' ? 'down' : 'up';
+      const result = moveCustomPreset(CFG.jbCustomPresets, preset.id, direction);
+      if (!result.ok) return toast.warning(result.error);
+      if (!result.moved) return toast.info(result.reason || '位置没有变化');
+      CFG.jbCustomPresets = result.presets;
+      saveCfg();
+      refreshJbPresetSelect(preset.id);
+      setJbPresetHint(preset);
+      logSet.info('自定义预设顺序已调整', { id: preset.id, direction });
+      toast.success(`已${direction === 'up' ? '上移' : '下移'}「${preset.name}」`);
+    },
     jbimport() {
       const f = $('<input type="file" accept=".json">', D);
       f.on('change', async () => {
