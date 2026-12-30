@@ -333,6 +333,12 @@ npm run test:browser
   测试：`test/ai-prompts.test.mjs` 新增 1 项（共 194）、`ui-contract` 0.23.0 守卫（含 `refreshJbSum` / `refreshJbCardStates` 函数体断言）、冒烟覆盖卡片徽标与警示色、
   输入不重建 textarea、空内容徽标转原样、未知 role 合成项不改原值；变异验证 6 项全部捕获（后置不标末尾预填充、降级 assistant 不改实际角色、describeMessageEntries 恒空、
   卡片状态刷新未接入、未知 role 合成项退化、卡片徽标不标警示色）。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：默认 5 张卡片与预览 5 步全部 `原样`；
+  临时 `accepted` + 空白 + `tool` 前置与两条 assistant 后置，经真实增删按钮重绘后卡片徽标为 `模拟已接受 → user` / `已忽略（内容为空）` / `未知 → system`、
+  后置 `将降级 system` / `末尾预填充`，与预览步骤徽标和已忽略项一致；`tool` 下拉选中 `tool（未知，将降级）` 且不改原值；空白卡片输入不重建 textarea 且徽标转 `原样`；
+  恢复后卡片 / 预览 / 设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设），覆盖层正常隐藏，无扩展报错。
+  **实机验收坑**：恢复设置后必须 `saveSettingsDebounced()` 并等待 ≥2.5s 再关页面，否则 ST 的 debounce 可能把临时场景写进 `settings.json`
+  （0.22.0 验收曾留下临时数组，已用 `data/default-user/backups/settings_default-user_20261230-163102.json` 的 `st_worldbook_editor` 恢复）。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
