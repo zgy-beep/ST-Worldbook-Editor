@@ -398,6 +398,9 @@ npm run test:browser
   测试：`ui-contract` 0.29.0 守卫（`persistWarned`、`markSaved` / `saveCfg` 函数体、`#wbe-jbsavemsg` 初始文案、`cfgSync` 文案）、冒烟覆盖正常宿主保存后状态行、模拟无保存接口（覆盖 `SillyTavern.getContext` 去掉 `saveSettingsDebounced` / `saveSettings`）后状态行转警示、首次吐司一次且二次不重复、内存值仍更新、恢复接口后清理保存恢复「已提交保存」；测试总数 200。
   变异验证 7 项全部捕获（markSaved 不区分成功失败、不切警示色、saveCfg 不更新状态、不弹提示、每次都弹提示、设置页文案回退、破限页缺少状态行）。
   **冒烟坑**：`toast` 走 NVUI 吐司（`.nvui-toast` DOM），不是 fixture 的 `window.notices` / toastr，断言要查 `.nvui-toast` 文本。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：破限页初始状态行「设置自动保存（宿主去抖）」；正常宿主编辑后「已提交保存（宿主去抖）」无警示色；
+  模拟无保存接口（覆盖 `SillyTavern.getContext` 去掉保存函数）后编辑 → 「仅保存在内存（宿主没有保存接口）」+ 警示色，吐司「宿主没有提供保存接口…」只弹一次，内存内容仍更新；恢复接口后回到「已提交保存（宿主去抖）」；
+  恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
