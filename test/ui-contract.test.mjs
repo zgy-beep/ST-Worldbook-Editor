@@ -558,6 +558,27 @@ test('0.21.0 jailbreak preview format/retry switch is wired and memory-only',()=
   assert.match(editor,/const messages = buildMessages\(\{ system, user, style: CFG\.style, pre: layers\.pre, post: layers\.post, format, retry \}\);/);
 });
 
+test('0.22.0 jailbreak preview role badges, dropped hints and limit warning are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const prompts=read('src/ai-prompts.js');
+  const css=read('src/styles/style.css');
+  for(const token of [
+    'configuredRole','dropped','limit.over','未知 → system','不支持，降级 system',
+    '将降级 system','模拟已接受 → user','末尾预填充','已忽略（内容为空）','已忽略（类型异常）','已忽略（非对象）',
+  ]) {
+    assert.ok(prompts.includes(token),'ai-prompts 缺少 '+token);
+  }
+  for(const token of [
+    'MAX_JB_MESSAGES','maxMessages: MAX_JB_MESSAGES','plan.dropped','wbe-jbtag','wbe-jbdropped',
+    'step.badge','step.status','entry.badge','已忽略',
+  ]) {
+    assert.ok(editor.includes(token),'editor 缺少 '+token);
+  }
+  assert.match(css,/#wbe-overlay \.wbe-jbtag\s*\{/);
+  assert.match(css,/#wbe-overlay \.wbe-jbtag\.is-warn\s*\{/);
+  assert.match(css,/#wbe-overlay \.wbe-jbdropped\s*\{/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

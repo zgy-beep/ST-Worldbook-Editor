@@ -38,31 +38,60 @@ function textValue(value) {
 }
 
 /**
- * 归一化一段消息数组：丢弃空内容、纠正非法 role、裁剪超长。
- * 只保留有实际内容的消息，避免把空字符串塞进请求浪费 token。
+ * 扫描一段消息数组：返回实际发送的消息（归一化后）与逐条状态（含被忽略项）。
+ * 只保留有实际内容的消息，避免把空字符串塞进请求浪费 token；
+ * 非法 role 一律降级为 system（用户写的内容比 role 更重要），「模拟已接受」落成 user 并加前缀。
+ *
+ * entries 与入参数组逐项对齐，供只读预览显示 role 状态徽标与丢弃原因；
+ * `badge` 文案由本纯函数决定，UI 不自行推断实际 role。
  */
-function normalizeMessages(list, allowed, label) {
-  if (!Array.isArray(list)) return [];
-  const out = [];
+function scanMessages(list, allowed) {
+  if (!Array.isArray(list)) return { messages: [], entries: [] };
+  const messages = [];
+  const entries = [];
   for (const item of list) {
-    if (!item || typeof item !== 'object') continue;
-    const raw = typeof item.content === 'string' ? item.content : '';
-    if (!raw.trim()) continue;
-    let role = typeof item.role === 'string' ? item.role.trim().toLowerCase() : 'system';
-    if (!allowed.has(role)) {
-      // 非法 role 一律降级为 system，而不是丢弃整条消息 —— 用户写的内容比 role 更重要
-      role = 'system';
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      entries.push({ dropped: true, reason: 'not-object', configuredRole: '', role: '', content: '', badge: '已忽略（非对象）' });
+      continue;
     }
+    const raw = typeof item.content === 'string' ? item.content : '';
+    const configuredRole = typeof item.role === 'string' ? item.role.trim().toLowerCase() : 'system';
+    if (!raw.trim()) {
+      const nonString = typeof item.content !== 'string';
+      entries.push({
+        dropped: true,
+        reason: nonString ? 'non-string-content' : 'empty',
+        configuredRole,
+        role: '',
+        content: '',
+        badge: nonString ? '已忽略（类型异常）' : '已忽略（内容为空）',
+      });
+      continue;
+    }
+    let role = configuredRole;
+    if (!allowed.has(role)) role = 'system';
     if (role === ACCEPTED_ROLE) {
       // 合成角色落成 user，并加上「上一轮回复」前缀
-      out.push({ role: ACCEPTED_AS_ROLE, content: ACCEPTED_PREFIX + raw.trim() });
+      const message = { role: ACCEPTED_AS_ROLE, content: ACCEPTED_PREFIX + raw.trim() };
+      messages.push(message);
+      entries.push({ dropped: false, status: 'accepted', configuredRole, role: message.role, content: message.content, badge: '模拟已接受 → user' });
       continue;
     }
     // 预填充（assistant）必须**原样保留尾部空白**：末尾的空行就是「从这里往下写」
     // 的分隔符，trim 掉会让模型把它读成一句结束语，续写反而接不上去。
-    out.push({ role, content: role === 'assistant' ? raw : raw.trim() });
+    const message = { role, content: role === 'assistant' ? raw : raw.trim() };
+    messages.push(message);
+    let status = 'as-is';
+    let badge = '原样';
+    if (configuredRole !== role) {
+      status = 'downgraded';
+      if (configuredRole === 'assistant') badge = '将降级 system';
+      else if (configuredRole === ACCEPTED_ROLE) badge = '不支持，降级 system';
+      else badge = '未知 → system';
+    }
+    entries.push({ dropped: false, status, configuredRole, role: message.role, content: message.content, badge });
   }
-  return out;
+  return { messages, entries };
 }
 
 /**
@@ -104,7 +133,7 @@ export function buildMessages(params) {
 }
 
 /**
- * 内部唯一拼装实现：返回 messages 与等长 steps（供只读预览标注来源），
+ * 内部唯一拼装实现：返回 messages、等长 steps（供只读预览标注来源与 role 徽标）与 dropped（被忽略项），
  * 公开的 buildMessages 只取 messages，保证预览与真实请求不会各写一套顺序规则。
  */
 function planMessages({
@@ -126,50 +155,68 @@ function planMessages({
   const styleText = textValue(style);
   const messages = [];
   const steps = [];
+  const dropped = [];
   const push = (message, kind, extra = {}) => {
     messages.push(message);
     steps.push({ kind, role: message.role, content: message.content, ...extra });
   };
 
-  // 分离预填充：只保留**最后一条** assistant 作 prefill，其余降级为 system 并留在原位
-  // （顺序必须保持，否则用户精心排好的后置消息会被打乱）
-  const normalizedPre = normalizeMessages(pre, PRE_ROLES, '前置区');
-  normalizedPre.forEach((message, index) => push(message, 'pre', { index }));
-
-  const normalizedPost = normalizeMessages(post, POST_ROLES, '后置区');
-  let prefillIndex = -1;
-  for (let i = normalizedPost.length - 1; i >= 0; i -= 1) {
-    if (normalizedPost[i].role === 'assistant') { prefillIndex = i; break; }
-  }
-  const postEntries = [];
-  const prefill = prefillIndex >= 0 ? normalizedPost[prefillIndex] : null;
-  normalizedPost.forEach((message, i) => {
-    if (i === prefillIndex) return;
-    postEntries.push(message.role === 'assistant' ? { role: 'system', content: message.content } : message);
+  const preScan = scanMessages(pre, PRE_ROLES);
+  preScan.entries.forEach((entry, index) => {
+    if (entry.dropped) { dropped.push({ kind: 'pre', index, ...entry }); return; }
+    push({ role: entry.role, content: entry.content }, 'pre', {
+      index, configuredRole: entry.configuredRole, status: entry.status, badge: entry.badge,
+    });
   });
 
   push({ role: 'system', content: styleText ? system + STYLE_LABEL + styleText : system }, 'task');
   push({ role: 'user', content: user }, 'task');
+
+  // 分离预填充：只保留**最后一条** assistant 作 prefill，其余降级为 system 并留在原位
+  // （顺序必须保持，否则用户精心排好的后置消息会被打乱）
+  const postScan = scanMessages(post, POST_ROLES);
+  let prefillIndex = -1;
+  for (let i = postScan.entries.length - 1; i >= 0; i -= 1) {
+    const entry = postScan.entries[i];
+    if (!entry.dropped && entry.role === 'assistant') { prefillIndex = i; break; }
+  }
+  const prefillEntry = prefillIndex >= 0 ? postScan.entries[prefillIndex] : null;
   // 后置区（不含预填充）必须在输出契约之前
-  postEntries.forEach((message, index) => push(message, 'post', { index }));
+  postScan.entries.forEach((entry, index) => {
+    if (entry.dropped) { dropped.push({ kind: 'post', index, ...entry }); return; }
+    if (index === prefillIndex) return;
+    if (entry.role === 'assistant') {
+      push({ role: 'system', content: entry.content }, 'post', {
+        index, configuredRole: 'assistant', status: 'downgraded', badge: '将降级 system',
+      });
+      return;
+    }
+    push({ role: entry.role, content: entry.content }, 'post', {
+      index, configuredRole: entry.configuredRole, status: entry.status, badge: entry.badge,
+    });
+  });
 
   const isText = format === 'text';
   push({ role: 'system', content: isText ? TEXT_OUTPUT_CONTRACT : JSON_OUTPUT_CONTRACT }, 'contract', { format: isText ? 'text' : 'json' });
   if (!isText && retry) push({ role: 'system', content: RETRY_REMINDER }, 'retry');
   // 预填充必须是整条请求的最后一条
-  if (prefill) push(prefill, 'prefill');
+  if (prefillEntry) {
+    push({ role: 'assistant', content: prefillEntry.content }, 'prefill', {
+      index: prefillIndex, configuredRole: 'assistant', status: 'prefill', badge: '末尾预填充',
+    });
+  }
 
-  return { messages, steps, format: isText ? 'text' : 'json' };
+  return { messages, steps, dropped, format: isText ? 'text' : 'json' };
 }
 
 /**
- * 只读预览计划：用与真实请求完全相同的拼装规则生成步骤清单与确定性提示。
- * 仅供 UI 预览使用，不发起请求、不读写设置，也不改变真实任务的 format / retry。
+ * 只读预览计划：用与真实请求完全相同的拼装规则生成步骤清单（含 role 状态徽标）、
+ * 被忽略条目与确定性提示。仅供 UI 预览使用，不发起请求、不读写设置，也不改变真实任务的 format / retry。
  *
- * @param {{pre?: Array<{role:string,content:string}>, post?: Array<{role:string,content:string}>, format?: 'json'|'text', retry?: boolean}} params
- * @returns {{format: 'json'|'text', retry: boolean, steps: Array<{kind:string, role:string, content:string, index?:number, format?:string}>, issues: Array<{code:string, level:string, message:string}>}}
+ * @param {{pre?: Array<{role:string,content:string}>, post?: Array<{role:string,content:string}>, format?: 'json'|'text', retry?: boolean, maxMessages?: number}} params
+ * @returns {{format: 'json'|'text', retry: boolean, steps: Array<{kind:string, role:string, content:string, index?:number, format?:string, configuredRole?:string, status?:string, badge?:string}>, dropped: Array<{kind:'pre'|'post', index:number, reason:string, configuredRole:string, badge:string}>, issues: Array<{code:string, level:string, message:string}>}}
  */
-export function previewMessagePlan({ pre = [], post = [], format = 'json', retry = false } = {}) {
+export function previewMessagePlan({ pre = [], post = [], format = 'json', retry = false, maxMessages = 0 } = {}) {
   const plan = planMessages({
     system: '（任务说明，运行时填入）',
     user: '（任务内容，运行时填入）',
@@ -187,10 +234,23 @@ export function previewMessagePlan({ pre = [], post = [], format = 'json', retry
       message: '存在 assistant 预填充且当前格式为 JSON：预填充前缀会进入解析，可能失败；纯文本无此风险。',
     });
   }
+  const limit = Number.isFinite(maxMessages) && maxMessages > 0 ? Math.floor(maxMessages) : 0;
+  if (limit) {
+    for (const [kind, label, list] of [['pre', '前置区', pre], ['post', '后置区', post]]) {
+      if (Array.isArray(list) && list.length > limit) {
+        issues.push({
+          code: 'limit.over',
+          level: 'warn',
+          message: `${label}有 ${list.length} 条消息，超出上限 ${limit} 条；发送层不会截断，请删除多余消息。`,
+        });
+      }
+    }
+  }
   return {
     format: plan.format,
     retry: plan.format === 'json' && retry === true,
     steps: plan.steps,
+    dropped: plan.dropped,
     issues,
   };
 }

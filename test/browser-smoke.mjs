@@ -2066,6 +2066,74 @@ try {
   await page.locator('[data-a=jbdel][data-k=post]').click();
   await page.waitForFunction(() => settings.st_worldbook_editor.jbPost.length === 0);
   assert.equal((await page.locator('#wbe-jbpreview').textContent()).includes('存在 assistant 预填充且当前格式为 JSON'), false);
+  // 0.22.0：预览步骤的 role 状态徽标、已忽略项与超限提示
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.locator('#wbe-jbpre .wbe-jbrole').first().selectOption('accepted');
+  await page.locator('#wbe-jbpre .wbe-jbtext').first().fill('好的，我接受设定。');
+  await page.locator('#wbe-jbpre .wbe-jbtext').first().dispatchEvent('input');
+  await page.waitForFunction(() => /模拟已接受 → user/.test(document.querySelector('#wbe-jbpreview')?.textContent || ''));
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.locator('#wbe-jbpre .wbe-jbtext').last().fill('普通前置');
+  await page.locator('#wbe-jbpre .wbe-jbtext').last().dispatchEvent('input');
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.locator('#wbe-jbpost .wbe-jbrole').first().selectOption('assistant');
+  await page.locator('#wbe-jbpost .wbe-jbtext').first().fill('第一条 assistant');
+  await page.locator('#wbe-jbpost .wbe-jbtext').first().dispatchEvent('input');
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.locator('#wbe-jbpost .wbe-jbrole').last().selectOption('assistant');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('最后预填充');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().dispatchEvent('input');
+  await page.waitForFunction(() => /末尾预填充/.test(document.querySelector('#wbe-jbpreview')?.textContent || ''));
+  const badgePreview = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbpreview')?.textContent || '',
+    tags: [...document.querySelectorAll('#wbe-jbpreview .wbe-jbtag')].map(t => t.textContent),
+    warnTags: [...document.querySelectorAll('#wbe-jbpreview .wbe-jbtag.is-warn')].map(t => t.textContent),
+  }));
+  assert.ok(badgePreview.tags.includes('模拟已接受 → user'), 'accepted 应标模拟已接受 → user');
+  assert.ok(badgePreview.tags.includes('原样'), '普通消息应标原样');
+  assert.ok(badgePreview.tags.includes('将降级 system'), '非最后一条 assistant 应标将降级 system');
+  assert.ok(badgePreview.tags.includes('末尾预填充'), '最后一条 assistant 应标末尾预填充');
+  assert.ok(badgePreview.warnTags.includes('将降级 system'), '降级徽标应使用警示色');
+  assert.match(badgePreview.text, /前置 1 \[user\]/);
+  assert.match(badgePreview.text, /后置 1 \[system\]/);
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('   ');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().dispatchEvent('input');
+  await page.waitForFunction(() => /已忽略（内容为空）/.test(document.querySelector('#wbe-jbpreview')?.textContent || ''));
+  const droppedPreview = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbpreview')?.textContent || '',
+    dropped: [...document.querySelectorAll('#wbe-jbpreview .wbe-jbdropped')].map(el => el.textContent),
+    postRows: [...document.querySelectorAll('#wbe-jbpreview .wbe-jbstep')].filter(el => el.textContent.includes('后置 ')).length,
+    stepRows: document.querySelectorAll('#wbe-jbpreview .wbe-jbstep').length,
+  }));
+  assert.equal(droppedPreview.dropped.length, 1);
+  assert.match(droppedPreview.dropped[0], /已忽略（内容为空）/);
+  assert.match(droppedPreview.dropped[0], /后置第 3 条不会发送/);
+  assert.equal(droppedPreview.postRows, 1, '只有降级后的那条计入后置发送步骤');
+  assert.equal(droppedPreview.stepRows, 6, '已忽略项不得计入发送步骤');
+  // 超过 6 条（旧数据 / 存储）时给出 limit.over 提示，发送层不截断，预览仍列出全部
+  // 先失焦：点击开关会让仍聚焦的文本域触发 change，把旧内容写回刚替换的数组
+  await page.evaluate(() => { document.activeElement?.blur?.(); });
+  await page.evaluate(() => {
+    settings.st_worldbook_editor.jbPost = Array.from({ length: 7 }, (_, i) => ({ role: 'system', content: `后置 ${i + 1}` }));
+  });
+  await page.locator('#wbe-jbenabled').uncheck();
+  await page.locator('#wbe-jbenabled').check();
+  await page.waitForFunction(() => /后置区有 7 条消息，超出上限 6 条/.test(document.querySelector('#wbe-jbpreview')?.textContent || ''));
+  assert.match(await page.locator('#wbe-jbpreview').textContent(), /发送层不会截断，请删除多余消息/);
+  const limitRows = await page.evaluate(() => [...document.querySelectorAll('#wbe-jbpreview .wbe-jbstep')].map(el => el.textContent));
+  assert.equal(limitRows.filter(text => text.includes('后置 ')).length, 7, '预览仍列出全部 7 条：' + JSON.stringify(limitRows));
+  await page.evaluate(() => { document.activeElement?.blur?.(); });
+  await page.evaluate(() => {
+    settings.st_worldbook_editor.jbPre = [];
+    settings.st_worldbook_editor.jbPost = [];
+  });
+  await page.locator('#wbe-jbenabled').uncheck();
+  await page.locator('#wbe-jbenabled').check();
+  await page.waitForFunction(() => (document.querySelector('#wbe-jbpreview')?.textContent || '').includes('【任务说明 + 文风 + 内容】'));
+  const cleanedPreview = await page.locator('#wbe-jbpreview').textContent();
+  assert.equal(cleanedPreview.includes('已忽略'), false);
+  assert.equal(cleanedPreview.includes('超出上限'), false);
   // 0.12.6：两区各有一行「这是排在哪儿的话」
   assert.match(await page.locator('#wbe-jbhint-pre').textContent(), /任务之前说的话/);
   assert.match(await page.locator('#wbe-jbhint-post').textContent(), /输出格式之前说的话/);

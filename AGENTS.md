@@ -307,6 +307,18 @@ npm run test:browser
   合成包预览「待导入 1 个自定义预设 / 1 个命名配置」「已跳过 6 条」，取消不改设置、焦点回导入按钮；
   确认后追加、关闭预览并选中首个新预设，新配置保留 `enabled: false`，激活配置与启用开关不变；删除临时项后设置与验收前一致，
   面板关闭后 `#wbe-overlay` 隐藏，无扩展报错（仅宿主自身 `unload` 提示）。
+- **编排预览 role 状态徽标与已忽略 / 超限提示（0.22.0，2026-12-30）**：`src/ai-prompts.js` 用 `scanMessages(list, allowed)` 替换
+  `normalizeMessages`（返回 `{ messages, entries }`，每条 `{ dropped, status, configuredRole, role, content, badge, reason? }`）；
+  `planMessages` 返回 `{ messages, steps, dropped, format }`，`steps` 每项带 `configuredRole` / `status` / `badge`（`pre` / `post` / `prefill`），
+  `dropped` 每项 `{ kind: 'pre'|'post', index, ...entry }`（空内容 `empty` / 非字符串 `non-string-content` / 非对象 `not-object`）；
+  后置多条 assistant 除最后一条 `prefill`（`末尾预填充`）外标 `downgraded`（`将降级 system`），后置 accepted 标 `不支持，降级 system`，
+  未知 role 标 `未知 → system`。`previewMessagePlan({ pre, post, format, retry, maxMessages })` 新增 `maxMessages` 与 `dropped` 透传，
+  超出上限产出 `{ code: 'limit.over', level: 'warn' }`，发送层不截断。
+  编辑器：import `MAX_JB_MESSAGES`；`renderJbPreview` 每步行带 `.wbe-jbtag`（降级加 `.is-warn`），`plan.dropped` 单独渲染 `.wbe-jbdropped` 且不计入步骤序号；
+  样式 `#wbe-overlay .wbe-jbtag` / `.wbe-jbtag.is-warn` / `.wbe-jbdropped`。
+  测试：`test/ai-prompts.test.mjs` 新增 2 项（共 192）、`ui-contract` 0.22.0 守卫、冒烟覆盖 accepted / 降级 / 预填充徽标、空白忽略与步骤计数、
+  7 条后置超限提示与完整列出；变异验证 6 项全部捕获（accepted 徽标退化、未知角色徽标退化、空内容不进 dropped、limit.over 不产出、编辑器不传上限、CSS 丢弃行选择器改名）。
+  **冒烟坑**：直接替换 `settings.st_worldbook_editor.jbPost` 后点击开关会让仍聚焦的文本域触发 `change`，把旧内容写回新数组，测试里先 `blur()` 再替换。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

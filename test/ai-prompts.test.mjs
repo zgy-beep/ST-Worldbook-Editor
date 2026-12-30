@@ -621,3 +621,71 @@ test('previewMessagePlan 预填充移到最末，JSON 给出 prefill.json 警告
   assert.equal(empty.format, 'json');
   assert.equal(empty.retry, false);
 });
+
+test('previewMessagePlan 标注 role 状态徽标与被忽略条目，真实发送不变', () => {
+  const pre = [
+    { role: 'system', content: '普通前置' },
+    { role: 'accepted', content: '已接受' },
+    { role: 'assistant', content: '前置 assistant' },
+    { role: 'tool', content: '未知角色' },
+    { role: 'system', content: '   ' },
+    { role: 'system', content: 123 },
+    'not-object',
+  ];
+  const post = [
+    { role: 'system', content: '普通后置' },
+    { role: 'accepted', content: '后置 accepted' },
+    { role: 'tool', content: '后置未知' },
+    { role: 'assistant', content: '前一条 assistant' },
+    { role: 'assistant', content: '最后一条预填充\n\n' },
+    { role: 'user', content: '' },
+  ];
+  const plan = previewMessagePlan({ pre, post });
+  const preSteps = plan.steps.filter(step => step.kind === 'pre');
+  assert.deepEqual(preSteps.map(step => step.badge), ['原样', '模拟已接受 → user', '将降级 system', '未知 → system']);
+  assert.deepEqual(preSteps.map(step => step.role), ['system', 'user', 'system', 'system']);
+  assert.deepEqual(preSteps.map(step => step.configuredRole), ['system', 'accepted', 'assistant', 'tool']);
+  assert.equal(preSteps[1].status, 'accepted');
+  assert.equal(preSteps[2].status, 'downgraded');
+  assert.match(preSteps[1].content, /^（上一轮回复）已接受/);
+  const postSteps = plan.steps.filter(step => step.kind === 'post');
+  assert.deepEqual(postSteps.map(step => step.badge), ['原样', '不支持，降级 system', '未知 → system', '将降级 system']);
+  assert.deepEqual(postSteps.map(step => step.role), ['system', 'system', 'system', 'system']);
+  assert.equal(postSteps[3].configuredRole, 'assistant');
+  const prefill = plan.steps.find(step => step.kind === 'prefill');
+  assert.equal(prefill.badge, '末尾预填充');
+  assert.equal(prefill.status, 'prefill');
+  assert.equal(prefill.content, '最后一条预填充\n\n', '预填充尾部空白保留');
+  assert.equal(plan.dropped.length, 4);
+  assert.deepEqual(plan.dropped.map(entry => [entry.kind, entry.index, entry.reason]), [
+    ['pre', 4, 'empty'], ['pre', 5, 'non-string-content'], ['pre', 6, 'not-object'], ['post', 5, 'empty'],
+  ]);
+  assert.equal(plan.dropped[0].badge, '已忽略（内容为空）');
+  assert.equal(plan.dropped[1].badge, '已忽略（类型异常）');
+  assert.equal(plan.dropped[2].badge, '已忽略（非对象）');
+  assert.equal(plan.dropped[3].badge, '已忽略（内容为空）');
+
+  // 真实发送与预览步骤逐条一致；被忽略项绝不进入消息
+  const real = buildMessages({
+    system: '（任务说明，运行时填入）', user: '（任务内容，运行时填入）', pre, post,
+  });
+  assert.deepEqual(plan.steps.map(step => ({ role: step.role, content: step.content })), real);
+  assert.equal(real.some(message => message.content === 'not-object' || message.content === 123), false);
+  assert.equal(real.filter(message => message.role === 'assistant').length, 1, '只保留最后一条 assistant 预填充');
+});
+
+test('previewMessagePlan 超出消息上限时给出 limit.over 提示且不截断预览', () => {
+  const pre = Array.from({ length: 7 }, (_, i) => ({ role: 'system', content: `前置${i + 1}` }));
+  const plan = previewMessagePlan({ pre, maxMessages: 6 });
+  const over = plan.issues.find(issue => issue.code === 'limit.over');
+  assert.ok(over, '应提示超出上限');
+  assert.equal(over.level, 'warn');
+  assert.match(over.message, /前置区有 7 条消息，超出上限 6 条/);
+  assert.equal(plan.steps.filter(step => step.kind === 'pre').length, 7, '发送层不截断，预览仍列出全部');
+  assert.equal(previewMessagePlan({ pre }).issues.some(issue => issue.code === 'limit.over'), false, '未传上限时不报超限');
+  const ok = previewMessagePlan({ pre: pre.slice(0, 6), maxMessages: 6 });
+  assert.equal(ok.issues.some(issue => issue.code === 'limit.over'), false);
+  const post = Array.from({ length: 8 }, (_, i) => ({ role: 'system', content: `后置${i + 1}` }));
+  const overPost = previewMessagePlan({ post, maxMessages: 6 }).issues.find(issue => issue.code === 'limit.over');
+  assert.match(overPost.message, /后置区有 8 条消息，超出上限 6 条/);
+});

@@ -346,6 +346,30 @@
     white-space: nowrap;
 }
 
+/* 编排预览步骤的 role 状态徽标与已忽略条目：文案由 ai-prompts 纯函数给出，UI 只负责上色 */
+#wbe-overlay .wbe-jbtag {
+    display: inline-block;
+    margin-right: var(--nvui-space-1);
+    padding: 0 var(--nvui-space-15);
+    border: 1px solid var(--nvui-line);
+    border-radius: var(--nvui-radius-pill);
+    background: var(--nvui-bg-2);
+    color: var(--nvui-text-2);
+    font-size: var(--nvui-fs-xs);
+    line-height: 1.6;
+    white-space: nowrap;
+}
+
+#wbe-overlay .wbe-jbtag.is-warn {
+    border-color: var(--nvui-warn-line);
+    background: var(--nvui-warn-bg);
+    color: var(--nvui-warn);
+}
+
+#wbe-overlay .wbe-jbdropped {
+    color: var(--nvui-text-3);
+}
+
 #wbe-overlay .wbe-grip:hover {
     color: var(--nvui-text);
 }
