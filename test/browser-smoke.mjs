@@ -2340,6 +2340,75 @@ try {
     '全空编排不得创建自定义预设');
   await page.locator('[data-a=jbpresetcancel]').click();
 
+  // 0.26.0：破限消息区为非数组配置时的容错（损坏态展示 → 修复为空数组 → 撤销还原）
+  // 直接注入损坏值后，用「套用预设 → 撤销」这条真实路径让 jbu 把损坏值原样还原并渲染损坏态卡片
+  await page.evaluate(() => { settings.st_worldbook_editor.jbPre = { broken: true }; });
+  await page.locator('[data-a=jbapply]').click();
+  await page.locator('[data-a=jbapplygo]').click();
+  await page.waitForFunction(() => Array.isArray(settings.st_worldbook_editor.jbPre)
+    && settings.st_worldbook_editor.jbPre.length > 0);
+  await page.locator('[data-a=jbu]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre
+    && !Array.isArray(settings.st_worldbook_editor.jbPre));
+  const brokenUi = await page.evaluate(() => ({
+    fixBtn: document.querySelector('#wbe-jbpre [data-a=jbfix][data-k=pre]')?.textContent || '',
+    warn: document.querySelector('#wbe-jbpre .nvui-hint.is-warn')?.textContent || '',
+    sum: document.querySelector('#wbe-jbpresum')?.textContent || '',
+    sumWarn: document.querySelector('#wbe-jbpresum')?.classList.contains('is-warn'),
+    sumTitle: document.querySelector('#wbe-jbpresum')?.getAttribute('title') || '',
+    addDisabled: document.querySelector('[data-a=jbadd][data-k=pre]')?.disabled,
+    postFix: !!document.querySelector('#wbe-jbpost [data-a=jbfix]'),
+    postSum: document.querySelector('#wbe-jbpostsum')?.textContent || '',
+    postAddDisabled: document.querySelector('[data-a=jbadd][data-k=post]')?.disabled,
+    preview: document.querySelector('#wbe-jbpreview')?.textContent || '',
+  }));
+  assert.match(brokenUi.fixBtn, /修复为空数组/);
+  assert.match(brokenUi.warn, /前置区当前不是消息数组/);
+  assert.equal(brokenUi.sum, '配置损坏');
+  assert.equal(brokenUi.sumWarn, true);
+  assert.match(brokenUi.sumTitle, /修复为空数组/);
+  assert.equal(brokenUi.addDisabled, true, '损坏区域应禁用添加按钮');
+  assert.equal(brokenUi.postFix, false, '后置区不应受影响');
+  assert.equal(brokenUi.postSum, '未设置');
+  assert.equal(brokenUi.postAddDisabled, false);
+  assert.match(brokenUi.preview, /【任务说明/);
+  await page.locator('#wbe-jbpre [data-a=jbfix][data-k=pre]').click();
+  await page.waitForFunction(() => Array.isArray(settings.st_worldbook_editor.jbPre));
+  const fixedUi = await page.evaluate(() => ({
+    pre: settings.st_worldbook_editor.jbPre,
+    post: settings.st_worldbook_editor.jbPost,
+    sum: document.querySelector('#wbe-jbpresum')?.textContent || '',
+    sumWarn: document.querySelector('#wbe-jbpresum')?.classList.contains('is-warn'),
+    addDisabled: document.querySelector('[data-a=jbadd][data-k=pre]')?.disabled,
+    empty: document.querySelector('#wbe-jbpre')?.textContent || '',
+    fixLeft: !!document.querySelector('#wbe-jbpre [data-a=jbfix]'),
+  }));
+  assert.deepEqual(fixedUi.pre, []);
+  assert.deepEqual(fixedUi.post, []);
+  assert.equal(fixedUi.sum, '未设置');
+  assert.equal(fixedUi.sumWarn, false);
+  assert.equal(fixedUi.addDisabled, false);
+  assert.match(fixedUi.empty, /还没有前置消息/);
+  assert.equal(fixedUi.fixLeft, false);
+  // 撤销修复：损坏值原样还原，摘要回到「配置损坏」
+  await page.locator('[data-a=jbu]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre
+    && !Array.isArray(settings.st_worldbook_editor.jbPre));
+  const undoBrokenUi = await page.evaluate(() => ({
+    pre: settings.st_worldbook_editor.jbPre,
+    sum: document.querySelector('#wbe-jbpresum')?.textContent || '',
+    addDisabled: document.querySelector('[data-a=jbadd][data-k=pre]')?.disabled,
+    fixBtn: !!document.querySelector('#wbe-jbpre [data-a=jbfix][data-k=pre]'),
+  }));
+  assert.deepEqual(undoBrokenUi.pre, { broken: true }, '撤销应原样还原非数组损坏值');
+  assert.equal(undoBrokenUi.sum, '配置损坏');
+  assert.equal(undoBrokenUi.addDisabled, true);
+  assert.equal(undoBrokenUi.fixBtn, true);
+  // 再次修复并清理，后续流程保持空数组
+  await page.locator('#wbe-jbpre [data-a=jbfix][data-k=pre]').click();
+  await page.waitForFunction(() => Array.isArray(settings.st_worldbook_editor.jbPre));
+  assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbPre.length), 0);
+
   // G12：世界书绑定可视化（fixture 提供角色卡 / 聊天绑定 API）
   const clickTab = async key => {
     const bottom = page.locator(`.nvui-bottom-nav-item[data-key="${key}"]`);

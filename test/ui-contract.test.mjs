@@ -629,6 +629,34 @@ test('0.25.0 jailbreak page edit/preview view switch is memory-only and hides ed
   assert.match(css,/#wbe-overlay \.wbe-jbview-preview \.wbe-jb-edit-only\s*\{\s*display: none;\s*\}/);
 });
 
+test('0.26.0 non-array jailbreak config can be repaired with undo safety',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const fixBody=editor.match(/jbfix\(el\) \{[\s\S]*?\n    \}/)?.[0] || '';
+  assert.match(fixBody,/kind !== 'pre' && kind !== 'post'/);
+  assert.match(fixBody,/if \(Array\.isArray\(CFG\[key\]\)\) return toast\.info/);
+  assert.match(fixBody,/pushJbUndo\(`修复\$\{label\}`\)/);
+  assert.match(fixBody,/CFG\[key\] = \[\]/);
+  assert.match(fixBody,/saveCfg\(\)/);
+  assert.match(fixBody,/renderJb\(kind\)/);
+  // 撤销快照按原样保留非数组损坏值，撤销修复时能还原
+  assert.match(editor,/const cloneJbRaw = value => \{[\s\S]*?\n  \};/);
+  assert.match(editor,/pre: cloneJbRaw\(CFG\.jbPre\),\s*\n\s*post: cloneJbRaw\(CFG\.jbPost\)/);
+  assert.match(editor,/CFG\.jbPre = cloneJbRaw\(undo\.pre\);/);
+  assert.match(editor,/CFG\.jbPost = cloneJbRaw\(undo\.post\);/);
+  // 损坏卡片给出修复按钮与警示文案
+  assert.ok(editor.includes('data-a="jbfix" data-k="${kind}"'));
+  assert.ok(editor.includes('修复为空数组'));
+  assert.ok(editor.includes('当前不是消息数组；发送时会按空处理，保存自定义预设会被拒绝'));
+  assert.ok(editor.includes('只清空这一区，另一区不受影响'));
+  // 损坏摘要标「配置损坏」并禁用添加
+  const sumBody=editor.match(/function refreshJbSum\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(sumBody,/const broken = !Array\.isArray\(jbRaw\(kind\)\)/);
+  assert.match(sumBody,/sum\.text\('配置损坏'\)/);
+  assert.match(sumBody,/add\.prop\('disabled', true\)/);
+  // 添加 / 规范化提示引导到修复按钮
+  assert.match(editor,/请先点「修复为空数组」/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

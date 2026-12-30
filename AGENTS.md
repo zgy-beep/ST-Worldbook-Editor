@@ -361,6 +361,15 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：默认编辑视图各卡片可见；切预览后前置 / 后置区、自定义预设顺序、命名配置、试跑卡隐藏，
   编排预览 / token 估算 / 规则说明可见，未写入 `jbView`；切到条目页再回破限页仍保持预览；切回编辑恢复显示；覆盖层正常隐藏，无扩展报错。
   **实机验收坑**：切 tab 会让 Kit 更新 `layout.nvui_state_wbe.timestamp`，比对设置时应忽略 `layout` 字段，不能直接整串比较。
+- **破限消息非数组配置的容错修复（0.26.0，2026-12-30）**：`refreshJbSum()` 增加损坏分支（`!Array.isArray(jbRaw(kind))` → 摘要「配置损坏」+ `.is-warn` + title，添加按钮 `disabled` + title，跳过正常摘要 / 上限逻辑）；
+  `jbCards(kind)` 损坏分支改为警示卡片 + `data-a="jbfix" data-k="${kind}"`「修复为空数组」按钮；
+  新增 `cloneJbRaw`（数组 `cloneJbMessages`、非数组对象 JSON 深拷贝、原始值原样），`pushJbUndo` / `jbu` 改用它，撤销修复时可原样还原损坏值；
+  动作 `jbfix(el)` 校验 kind 与当前是否已为数组 → `pushJbUndo` → `CFG[key] = []` → `saveCfg` → `invalidateJbPresetUpdate` → `renderJb(kind)`；
+  `jbadd` / `jbnormalize` 拒绝提示改为「请先点『修复为空数组』」。
+  测试：`ui-contract` 0.26.0 守卫（`jbfix` 函数体、`cloneJbRaw`、`pushJbUndo` / `jbu`、损坏卡片文案与按钮、`refreshJbSum` 损坏分支）、
+  冒烟覆盖注入损坏 `jbPre` → 套用预设后撤销还原损坏态（卡片 / 摘要 / 禁用添加 / 预览正常）→ 修复为空数组 → 撤销还原损坏值 → 再次修复清理；测试总数 197。
+  变异验证 7 项全部捕获（jbfix 不校验是否已是数组、pushJbUndo 改用 cloneJbMessages、jbu 用 cloneJbMessages 还原、损坏摘要不标配置损坏、损坏分支不禁用添加、卡片不渲染修复按钮、损坏卡片提示去掉按空处理）。
+  **冒烟坑**：面板关闭 / 重开不会重建 DOM（`build()` 有 `built` 早退），损坏态渲染用「套用预设 → 撤销」真实路径触发 `renderJb`；`ui-contract` 文案断言要写卡片专属长句，短句会命中 `refreshJbSum` 的 title。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
