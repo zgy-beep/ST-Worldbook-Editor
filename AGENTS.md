@@ -289,6 +289,11 @@ npm run test:browser
   `jbbundleexport`（两者都空时提示无内容，下载 `st-worldbook-editor-jb-bundle.json`）；工具栏按钮「导入打包 JSON」「导出打包 JSON」。
   测试：`test/jb-presets.test.mjs` 新增 3 项（共 32）、`ui-contract` 0.20.0 守卫、冒烟覆盖导出字段白名单与无 id / 密钥、导入预览跳过计数、取消不改设置、确认后追加 / 同名跳过 / 清理；测试总数 186。
   变异验证 5 项全部捕获（导出带 id、校验忽略版本、合并覆盖同名配置、确认前写入预设、确认后不写命名配置）。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实自定义预设 2 个 / 命名配置 0 个）：导入 / 导出打包按钮可见；
+  导出下载 `st-worldbook-editor-jb-bundle.json`（`wbe-jb-bundle` / schemaVersion 1，预设仅 `name/pre/post`，无 id / 密钥）；
+  合成包预览「待导入 1 个自定义预设 / 1 个命名配置」「已跳过 6 条」，取消不改设置、焦点回导入按钮；
+  确认后追加、关闭预览并选中首个新预设，新配置保留 `enabled: false`，激活配置与启用开关不变；删除临时项后设置与验收前一致，
+  面板关闭后 `#wbe-overlay` 隐藏，无扩展报错（仅宿主自身 `unload` 提示）。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
