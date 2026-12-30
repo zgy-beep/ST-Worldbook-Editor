@@ -47,6 +47,7 @@ src/index.js          生命周期：APP_READY 启动、菜单挂载、清理
 ```bash
 npm test              # 项目测试（扩展自身行为）
 npm run test:kit      # Kit 规范守护（规范 + API 表面 + v2.8.0 功能 + downstream 自检）
+npm run test:release  # 发布守护：版本一致性 + src 依赖零断链 + release 分支 allowlist/版本/依赖
 npm run test:browser  # 浏览器端到端冒烟，需额外环境变量（见下）
 npm run release       # 自动发布：递增修订号 → 三套测试 → 提交 → 同步 release → 打 tag → 推送
 npm run release:dry   # 预演发布版本号，不改文件/不提交/不推送
@@ -209,6 +210,13 @@ npm run test:browser
   走 `confirmInline`「切回并撤销」，取消不弹栈、不切书；成功后才 `S.undo.pop()`。冒烟覆盖跨书撤销取消/确认与 AI 建议失效，
   `ui-contract` 增加静态守卫；测试总数 148。
 
+- **取消语义与发布守护（0.13.1，2026-12-30）**：取消审查 / 取消 AI 生成后，在途回包一律丢弃——
+  `runAudit` 在 `auditWithFallback` 返回后先判 `a.cancel`，`runAI` 在 `askJSON` 返回后先判 `a.cancel`，
+  取消时清空 `S.ai.results/failed` 并置 `已取消`（不再出现「已取消」旁还挂着可应用按钮）；`retryFailedAI` 取消后状态为「已取消重试」。
+  `safeLogText` / `errMeta` 下沉到零依赖 `src/logger.js` 导出，编辑器只 import；
+  `scripts/release-lib.mjs` + `scripts/check-release.mjs`（`npm run test:release`）校验版本一致性、`src/` 依赖零断链、
+  `release` 分支 allowlist/版本/依赖，`release.mjs` 复用同一套实现；`.github/workflows/ci.yml` 跑三套 Node 测试与浏览器冒烟。
+  冒烟新增取消审查、取消 AI、快速切书（`loadSeq` 旧回包丢弃）、导入预览取消；测试总数 157。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
@@ -345,7 +353,7 @@ npm run test:browser
 ## 提交与推送
 
 - 提交信息用中文，遵循 `feat:` / `fix:` / `test:` / `docs:` / `chore:` 前缀。
-- 提交前跑全量：`npm test` + `npm run test:kit` + `npm run test:browser`。
+- 提交前跑全量：`npm test` + `npm run test:kit` + `npm run test:release` + `npm run test:browser`。
 - **自动推送（默认开启）**：`.githooks/post-commit` 在每次提交后自动 `git push origin <当前分支>`；
   通过 `npm run hooks:install`（`git config core.hooksPath .githooks`）安装。
   临时关闭用 `WBE_AUTO_PUSH=0 git commit ...`；钩子推送失败只告警、不阻断提交，需手动补推。

@@ -110,9 +110,13 @@ test('diagnostic logger is a zero-dependency leaf wired into bootstrap and setti
   for(const action of ['logcopy','logsave','logclear','logdebug']) {
     assert.match(editorSource,new RegExp(`data-a="${action}"`));
   }
-  // 错误日志只传元信息摘要：禁止把原始 err / err.message 直接交给 logger（可能携带模型原文）
-  assert.match(editorSource,/function errMeta\(/);
-  assert.match(editorSource,/function safeLogText\(/);
+  // 错误日志只传元信息摘要：safeLogText / errMeta 由 logger.js 统一导出，编辑器不得自持实现，
+  // 也禁止把原始 err / err.message 直接交给 logger（可能携带模型原文）
+  assert.match(loggerSource,/export function errMeta\(/);
+  assert.match(loggerSource,/export function safeLogText\(/);
+  assert.match(editorSource,/import \{[^}]*errMeta[^}]*safeLogText[^}]*\} from '\.\/logger\.js'/);
+  assert.doesNotMatch(editorSource,/function errMeta\(/);
+  assert.doesNotMatch(editorSource,/function safeLogText\(/);
   assert.doesNotMatch(editorSource,/log(?:AI|IO|Set)?\.(?:debug|info|warn|error)\([^;\n]*,\s*err\s*\)/);
   assert.doesNotMatch(editorSource,/log(?:AI|IO|Set)?\.(?:debug|info|warn|error)\([^;\n]*error:\s*err\b(?!Meta)/);
   // 面板增高契约：关闭 size 持久化（防旧 px 存档压矮）+ 业务作用域内把高度 token 提到 94vh
@@ -356,6 +360,27 @@ test('AI 审查（只读）与快速修复契约已接入（issue #1）',()=>{
   assert.match(editor,/报告已失效/);
 });
 
+
+test('0.13.1 release guard, CI and cancel-race contracts are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  // 取消审查 / 取消 AI：在途回包必须丢弃，不得残留报告或可应用建议
+  assert.ok(editor.includes('if (a.cancel) break;'),'取消后必须丢弃在途回包');
+  assert.match(editor,/a\.status = '已取消审查（未生成报告）'/);
+  assert.match(editor,/a\.results = \[\]; a\.failed = \[\];\r?\n\s+a\.status = '已取消';/);
+  assert.match(editor,/已取消重试/);
+  // 日志摘要统一由 logger 导出（编辑器不再自持实现）
+  assert.match(read('src/logger.js'),/export function safeLogText\(/);
+  assert.match(read('src/logger.js'),/export function errMeta\(/);
+  // 发布守护脚本与 CI
+  const pkg=JSON.parse(read('package.json'));
+  assert.ok(pkg.scripts['test:release'],'缺少 npm run test:release');
+  assert.ok(existsSync(new URL('../scripts/check-release.mjs',import.meta.url)));
+  assert.ok(existsSync(new URL('../scripts/release-lib.mjs',import.meta.url)));
+  const ci=read('.github/workflows/ci.yml');
+  for(const cmd of ['npm test','npm run test:kit','npm run test:release','npm run test:browser']) {
+    assert.ok(ci.includes(cmd),`CI 缺少 ${cmd}`);
+  }
+});
 
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');

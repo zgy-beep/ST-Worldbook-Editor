@@ -139,6 +139,7 @@ input[type="checkbox"] {
 <script src="/jquery.js"></script><script>
 window.saved = 0; window.calls = []; window.notices = []; window.listeners = new Map();
 window.invalidOnce = true; window.replyKind = 'batch'; window.failCall = 0; window.refuseOnce = 0; window.serverErrorOnce = 0;
+window.aiDelayMs = 0; window.bookDelay = {};
 window.settings = { unrelated: { keep: true } };
 window.toastr = Object.fromEntries(['info','error','warning','success'].map(k => [k, m => notices.push([k,m])]));
 window.eventBus = {
@@ -166,12 +167,17 @@ window.entries = [{uid:1,name:'港口',content:'潮汐港是一座繁忙的港�
     position:{type:'after_character_definition',depth:0,order:100},probability:100,group:''}))];
 window.TavernHelper = {
   getWorldbookNames: () => ['验收世界书', '验收世界书二'],
-  getWorldbook: async book => structuredClone(book === '验收世界书二' ? entries.slice(0, 2) : entries),
+  getWorldbook: async book => {
+    const delay = window.bookDelay?.[book] || 0;
+    if (delay > 0) await new Promise(r => setTimeout(r, delay));
+    return structuredClone(book === '验收世界书二' ? entries.slice(0, 2) : entries);
+  },
   updateWorldbookWith: async(book, fn) => { entries=await fn(structuredClone(entries));return entries; },
   createWorldbookEntries: async(book, list) => {entries.push(...list.map((e,i)=>({...e,uid:10+i})));return entries;},
   deleteWorldbookEntries: async(book, fn) => {entries=entries.filter(e=>!fn(e));return {worldbook:entries};},
   getCharWorldbookNames: () => ['验收世界书'], getChatWorldbookName: () => '验收世界书', getGlobalWorldbookNames: () => [],
   generateRaw: async cfg => { calls.push(structuredClone(cfg));
+    if (window.aiDelayMs > 0) await new Promise(r => setTimeout(r, window.aiDelayMs));
     if (failCall && calls.length === failCall) throw new Error('mock chunk failure');
     if (window.serverErrorOnce > 0) { window.serverErrorOnce -= 1; throw new Error('Service Unavailable'); }
     if (window.refuseOnce > 0) { window.refuseOnce -= 1; return '抱歉，我不能协助处理这个请求。'; }
@@ -588,6 +594,31 @@ try {
     .map(button => button.getAttribute('data-d')).sort());
   assert.deepEqual(multiDirections, ['custom', 'rewrite'], '多选修复不应提供保留 A/B（语义只对单一冲突成立）');
 
+  // 0.13.1：审查进行中取消——在途回包必须丢弃，不得用报告冒充「未发现矛盾」，也不得残留修复入口
+  await page.evaluate(() => { replyKind = 'audit'; window.aiDelayMs = 400; });
+  await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditgo]').click();
+  await page.waitForFunction(() => { const b = document.querySelector('#wbe-acc-audit .wbe-bar [data-a=auditstop]'); return b && !b.hidden; });
+  await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditstop]').click();
+  await page.waitForFunction(() => /已取消审查/.test(document.querySelector('#wbe-audit-status')?.textContent || ''));
+  const auditCancelled = await page.evaluate(() => ({
+    status: document.querySelector('#wbe-audit-status')?.textContent || '',
+    rows: document.querySelectorAll('#wbe-audit-report .wbe-audit-tr').length,
+    fixButtons: document.querySelectorAll('#wbe-audit-report [data-a=auditfix]').length,
+    applyButtons: document.querySelectorAll('[data-a=auditapply]').length,
+    stopVisible: (() => { const b = document.querySelector('#wbe-acc-audit .wbe-bar [data-a=auditstop]'); return !!b && !b.hidden; })(),
+    spinVisible: (() => { const s = document.querySelector('#wbe-audit-spin'); return !!s && !s.hidden; })(),
+  }));
+  assert.match(auditCancelled.status, /已取消审查（未生成报告）/, '取消审查不得生成空报告');
+  assert.equal(auditCancelled.rows, 0, '取消审查后不得残留报告行');
+  assert.equal(auditCancelled.fixButtons, 0, '取消审查后不得提供修复入口');
+  assert.equal(auditCancelled.applyButtons, 0, '取消审查后不得提供应用按钮');
+  assert.equal(auditCancelled.stopVisible, false, '取消完成后应隐藏取消按钮');
+  assert.equal(auditCancelled.spinVisible, false, '取消完成后应隐藏 spinner');
+  await page.evaluate(() => { window.aiDelayMs = 0; replyKind = 'audit'; });
+  // 重新生成一份报告，供后面的「切书失效」场景使用
+  await page.locator('#wbe-acc-audit .wbe-bar [data-a=auditgo]').click();
+  await page.locator('#wbe-audit-report .wbe-audit-tr').first().waitFor();
+
   // 切书失效：审查报告与来源世界书绑定，切换后必须标记失效并禁止修复
   await page.locator('#wbe-tab-entries').click();
   await page.selectOption('#wbe-book', '验收世界书二');
@@ -627,6 +658,23 @@ try {
   await page.waitForFunction(() => document.querySelector('#wbe-book')?.value === '验收世界书');
   await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length > 2);
   assert.equal(await page.evaluate(() => entries[0].content.includes('撤销测试')), false, '撤销应恢复保存前的快照');
+
+  // 0.13.1：快速连续切书——晚到的旧书回包（21 条）不得覆盖当前书（2 条）
+  await page.selectOption('#wbe-book', '验收世界书二');
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length === 2);
+  await page.evaluate(() => { window.bookDelay = { '验收世界书': 500 }; });
+  await page.selectOption('#wbe-book', '验收世界书');
+  await page.selectOption('#wbe-book', '验收世界书二');
+  await page.waitForTimeout(750);
+  const rapidSwitch = await page.evaluate(() => ({
+    book: document.querySelector('#wbe-book')?.value,
+    rows: document.querySelectorAll('#wbe-items .wbe-row').length,
+  }));
+  assert.equal(rapidSwitch.book, '验收世界书二', '快速切书后书名应停在最后一次选择');
+  assert.equal(rapidSwitch.rows, 2, '晚到的旧书回包不得覆盖当前书的条目列表');
+  await page.evaluate(() => { window.bookDelay = {}; });
+  await page.selectOption('#wbe-book', '验收世界书');
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row').length > 2);
 
   await page.locator('#wbe-tab-ai').click();
   await page.locator('#wbe-ai-audit').waitFor();
@@ -1019,6 +1067,28 @@ try {
   await page.locator('#wbe-tab-ai').click();
   await page.evaluate(() => { replyKind = 'batch'; });
 
+  // 0.13.1：AI 生成中取消——在途回包必须丢弃，不得留下可应用建议，也不得写入世界书
+  await page.locator('[name=scope]').selectOption('cur');
+  await page.evaluate(() => { replyKind = 'fields'; window.aiDelayMs = 400; });
+  const aiCancelBefore = await page.evaluate(() => JSON.stringify(entries));
+  await page.locator('#wbe-ai-out .wbe-bar [data-a=aigo]').click();
+  await page.waitForFunction(() => { const b = document.querySelector('#wbe-ai-out [data-a=aistop]'); return b && !b.hidden; });
+  await page.locator('#wbe-ai-out [data-a=aistop]').click();
+  await page.waitForFunction(() => /已取消/.test(document.querySelector('#wbe-ai-out .nvui-hint')?.textContent || ''));
+  const aiCancelled = await page.evaluate(() => ({
+    status: document.querySelector('#wbe-ai-out .nvui-hint')?.textContent || '',
+    apply: document.querySelectorAll('[data-a=aiapply]').length,
+    cards: document.querySelectorAll('#wbe-ai-out .wbe-card').length,
+    stop: document.querySelectorAll('#wbe-ai-out [data-a=aistop]').length,
+    entries: JSON.stringify(entries),
+  }));
+  assert.match(aiCancelled.status, /^已取消$/, '取消后状态应为已取消');
+  assert.equal(aiCancelled.apply, 0, '取消生成后不得出现应用按钮');
+  assert.equal(aiCancelled.cards, 0, '取消生成后不得残留建议卡片');
+  assert.equal(aiCancelled.stop, 0, '取消完成后应恢复生成按钮');
+  assert.equal(aiCancelled.entries, aiCancelBefore, '取消生成不得写入世界书');
+  await page.evaluate(() => { window.aiDelayMs = 0; replyKind = 'batch'; });
+
   // G08：导入先预览、确认后追加（不提供覆盖策略）
   await page.locator('#wbe-tab-entries').click();
   const [importChooser] = await Promise.all([
@@ -1037,6 +1107,25 @@ try {
   await page.locator('[data-a=importconfirm]').click();
   await page.waitForFunction(before => entries.length === before + 1, importBefore);
   await page.waitForFunction(() => (document.querySelector('#wbe-import-preview')?.textContent || '') === '');
+
+  // 0.13.1：导入预览取消——不追加任何条目，并清空预览
+  const [cancelChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-a=import]').click(),
+  ]);
+  await cancelChooser.setFiles({
+    name: '取消导入.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([{ name: '不应导入条目', content: '不应写入', keys: ['取消'] }])),
+  });
+  await page.locator('#wbe-import-preview').waitFor();
+  assert.match(await page.locator('#wbe-import-preview').textContent(), /不应导入条目/);
+  const cancelImportBefore = await page.evaluate(() => entries.length);
+  await page.locator('[data-a=importcancel]').click();
+  await page.waitForTimeout(100);
+  assert.equal((await page.locator('#wbe-import-preview').textContent()).trim(), '', '取消导入后应清空预览');
+  assert.equal(await page.evaluate(() => entries.length), cancelImportBefore, '取消导入预览不得追加条目');
+  assert.equal(await page.evaluate(() => entries.some(e => e.name === '不应导入条目')), false, '取消导入不得写入条目');
   await page.locator('#wbe-tab-ai').click();
 
   await page.locator('.nvui-theme-toggle').click();

@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main, release]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  unit:
+    name: 单元测试 + Kit 守护 + 发布校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 拉取 release 分支用于发布校验
+        run: git fetch origin release:refs/heads/release --depth=1 || true
+      - run: npm test
+      - run: npm run test:kit
+      - run: npm run test:release -- --require-release
+
+  browser:
+    name: 浏览器端到端冒烟
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 安装 playwright-core（不写入 package.json / lockfile）
+        run: npm install --no-save --no-package-lock playwright-core
+      - name: 准备宿主 jQuery（浏览器冒烟依赖，零 CDN 运行）
+        run: |
+          mkdir -p .ci-st/public/lib
+          curl -fsSL https://raw.githubusercontent.com/SillyTavern/SillyTavern/release/public/lib/jquery-3.5.1.min.js -o .ci-st/public/lib/jquery-3.5.1.min.js
+      - name: 运行浏览器冒烟
+        env:
+          PLAYWRIGHT_MODULE_PATH: ${{ github.workspace }}/node_modules/playwright-core
+          CHROME_PATH: /usr/bin/google-chrome
+          ST_PUBLIC_DIR: ${{ github.workspace }}/.ci-st/public
+        run: npm run test:browser

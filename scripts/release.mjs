@@ -3,20 +3,19 @@
 // 用法：npm run release [-- --version 0.13.0 | --bump minor] [--skip-browser] [--no-push] [--dry-run]
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve, relative, sep } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  RELEASE_ALLOWLIST,
+  VERSION_FILES,
+  compareSemver,
+  formatSemver,
+  makeFsReader,
+  parseSemver,
+  verifyReleaseBranch,
+} from './release-lib.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const VERSION_FILES = ['manifest.json', 'package.json', 'README.md', 'AGENTS.md', 'src/styles/style.css'];
-const RELEASE_ALLOWLIST = [
-  'manifest.json', 'LICENSE', 'README.md',
-  'src/index.js', 'src/runtime.js', 'src/Worldbook-Editor.js',
-  'src/worldbook-api.js', 'src/ai-prompts.js', 'src/jb-presets.js',
-  'src/audit-prompts.js', 'src/audit-report.js', 'src/trigger-sim.js',
-  'src/logger.js', 'src/health-rules.js',
-  'src/styles/style.css', 'src/styles/host-isolation.css',
-  'ui-kit/nvui-api.js', 'ui-kit/tokens.css', 'ui-kit/components.css', 'ui-kit/LICENSE',
-];
 
 const argv = process.argv.slice(2);
 const flag = name => argv.includes(name);
@@ -58,18 +57,6 @@ const npm = (cmdArgs, options = {}) => {
 const gitOut = cmdArgs => git(cmdArgs, { capture: true });
 const gitEnv = { WBE_RELEASE: '1', WBE_AUTO_PUSH: '0' };
 
-function parseSemver(value) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(value || '').trim());
-  if (!match) throw new Error(`无法解析版本号：${value}`);
-  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]) };
-}
-const formatSemver = version => `${version.major}.${version.minor}.${version.patch}`;
-function compareSemver(a, b) {
-  for (const key of ['major', 'minor', 'patch']) {
-    if (a[key] !== b[key]) return a[key] - b[key];
-  }
-  return 0;
-}
 function bumpSemver(version, kind) {
   if (kind === 'major') return { major: version.major + 1, minor: 0, patch: 0 };
   if (kind === 'minor') return { major: version.major, minor: version.minor + 1, patch: 0 };
@@ -139,24 +126,9 @@ function restoreFiles(originals) {
   for (const [file, content] of originals) writeFileSync(resolve(repoRoot, file), content, 'utf8');
 }
 function verifyReleaseTree() {
-  const tracked = gitOut(['ls-files']).split(/\r?\n/).filter(Boolean).sort();
-  const expected = [...RELEASE_ALLOWLIST].sort();
-  const extra = tracked.filter(file => !expected.includes(file));
-  const missing = expected.filter(file => !tracked.includes(file));
-  if (extra.length || missing.length) {
-    throw new Error(`release 文件树与 allowlist 不一致${extra.length ? `；多出：${extra.join(', ')}` : ''}${missing.length ? `；缺少：${missing.join(', ')}` : ''}`);
-  }
-  for (const file of tracked) {
-    if (!file.startsWith('src/') || !/\.(js|css)$/.test(file)) continue;
-    const source = readFileSync(resolve(repoRoot, file), 'utf8');
-    const pattern = file.endsWith('.js')
-      ? /(?:from\s+|import\s*\(\s*)['"](\.[^'"]+)['"]/g
-      : /@import\s+url\(['"]?([^'")]+)['"]?\)/g;
-    for (const match of source.matchAll(pattern)) {
-      const target = resolve(repoRoot, file, '..', match[1]);
-      if (!existsSync(target)) throw new Error(`release 依赖断链：${file} -> ${match[1]}`);
-    }
-  }
+  const tracked = gitOut(['ls-files']).split(/\r?\n/).filter(Boolean);
+  const result = verifyReleaseBranch({ files: tracked, readSource: makeFsReader(repoRoot) });
+  if (result.errors.length) throw new Error(result.errors.join('；'));
 }
 function assertCleanMain() {
   const branch = gitOut(['branch', '--show-current']);
@@ -168,6 +140,8 @@ function runTests() {
   npm(['test']);
   console.log('[release] 运行 npm run test:kit …');
   npm(['run', 'test:kit']);
+  console.log('[release] 运行 npm run test:release …');
+  npm(['run', 'test:release']);
   if (skipBrowser) {
     console.log('[release] 已按 --skip-browser 跳过浏览器冒烟');
     return;

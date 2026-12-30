@@ -6,6 +6,16 @@
 
 当前版本：`0.13.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
 
+## 0.13.1 取消就真的取消，发布有守护
+
+- **取消审查 / 取消生成不再留下半成品**：点击取消后，在途回包直接丢弃——审查不会用空报告冒充「未发现矛盾」，
+  也不会残留修复 / 应用入口；AI 生成取消后清空建议，不留下可应用按钮，也不写入世界书。
+  重试失败批次被取消时状态显示「已取消重试」。
+- **日志摘要收口**：`safeLogText` / `errMeta` 移入零依赖 `src/logger.js` 统一导出，编辑器不再自持一份实现。
+- **发布守护**：新增 `npm run test:release`（`scripts/check-release.mjs` + `scripts/release-lib.mjs`），
+  校验版本号一致性、`src/` 相对依赖零断链、`release` 分支文件树与 allowlist 一致；`release` 脚本复用同一套规则。
+- **CI**：`.github/workflows/ci.yml` 在 push / PR 时跑 `npm test`、`npm run test:kit`、`npm run test:release` 与浏览器冒烟。
+
 ## 0.13.0 AI 建议和撤销都先确认「还是同一条」
 
 - **AI 建议绑定条目指纹**：生成时记录每条目标条目的指纹（标题 / 关键词 / 正文 / 启用状态），
@@ -679,6 +689,12 @@ Kit 规范守护测试（上游 Kit 自包含套件）：
 npm run test:kit
 ```
 
+发布守护校验（版本一致性、`src/` 依赖零断链、`release` 分支文件树与 allowlist）：
+
+```bash
+npm run test:release
+```
+
 浏览器端到端冒烟（零依赖设计，需要本机已有 Playwright / `playwright-core` 与 Chrome）：
 
 ```bash
@@ -689,7 +705,7 @@ npm run test:browser
 
 可选 `ST_PUBLIC_DIR` 指向 SillyTavern 的 `public` 目录。测试在隔离的本地页面中模拟宿主与酒馆助手，不调用真实模型，也不读写现有世界书。
 
-测试覆盖：标准扩展入口、设置迁移、酒馆助手桥接、AI 提示词与 JSON 解析、自定义破限预设的保存 / 更新 / 删除 / 持久化、桌面 / 移动端布局、宿主模态让位、布局持久化与停用 / 重新启用生命周期、诊断日志（脱敏、全局异常、设置页入口、详细日志开关）。
+测试覆盖：标准扩展入口、设置迁移、酒馆助手桥接、AI 提示词与 JSON 解析、自定义破限预设的保存 / 更新 / 删除 / 持久化、桌面 / 移动端布局、宿主模态让位、布局持久化与停用 / 重新启用生命周期、诊断日志（脱敏、全局异常、设置页入口、详细日志开关）、取消审查 / 取消生成 / 快速切书 / 导入取消的竞态与发布校验。
 
 发布前应在开发机跑完以上三条命令，并以当次真实输出为准；README 不记录某次会话的日志文件或通过数。
 
@@ -742,7 +758,7 @@ npm run release         # 自动发布：修订号 +1 → 三套测试 → 提�
 - 版本号规则：默认在当前版本与最新 tag 中较高者的基础上递增修订号（patch），
   例如 `0.12.8` → `0.12.9`；可用 `--version 0.13.0` 或 `--bump minor|major` 覆盖。
 - 发布脚本同步更新 `manifest.json`、`package.json`、`README.md`、`AGENTS.md` 与 `src/styles/style.css` 的版本号，
-  并在 `release` 分支校验 allowlist 文件树与相对依赖零断链。
+  并调用 `npm run test:release` 与 `release-lib` 在 `release` 分支校验 allowlist 文件树、版本一致性与相对依赖零断链。
 - 浏览器冒烟需要 `PLAYWRIGHT_MODULE_PATH` 与 `CHROME_PATH`；缺失时脚本报错退出，
   可显式传 `--skip-browser` 跳过。`--no-push` 只做本地提交与打标。
 - 自动推送钩子默认开启；临时关闭用 `WBE_AUTO_PUSH=0 git commit ...`。破坏性推送仍需人工确认。

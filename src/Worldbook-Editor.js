@@ -22,7 +22,7 @@ import {
   parseAuditMarkdown,
 } from './audit-report.js';
 import { classifyKeyword, isRedosPattern } from './health-rules.js';
-import { getLogger } from './logger.js';
+import { errMeta, getLogger, safeLogText } from './logger.js';
 import { simulateTrigger } from './trigger-sim.js';
 import { createWorldbookApi } from './worldbook-api.js';
 import {
@@ -49,18 +49,7 @@ export function initializeEditor(runtime) {
   const logAI = log.child('ai');
   const logIO = log.child('io');
   const logSet = log.child('settings');
-  // 日志只收可归类元信息：错误消息 / 吐司文案可能携带模型原文（invalidJSON 的「原文：…」），
-  // 剥掉原文尾段并截断，避免世界书正文或 AI 响应进入日志缓冲。
-  function safeLogText(text, max = 160) {
-    return String(text ?? '').replace(/。?原文：[\s\S]*$/, '').replace(/\s+/g, ' ').trim().slice(0, max);
-  }
-  function errMeta(err) {
-    if (!err) return null;
-    const meta = { name: err.name || 'Error', message: safeLogText(err.message || err) };
-    if (err.refused) meta.refused = true;
-    if (err.timeout) meta.timeout = true;
-    return meta;
-  }
+  // 日志只收可归类元信息：safeLogText / errMeta 由 logger.js 统一提供（剥掉「原文：…」并截断）
   async function ensureNVUI() {
     const api = runtime.NVUI;
     if (!api || api.version !== '2.8.0' || typeof api.createPanel !== 'function') throw new Error('需要本地 NVUI Kit 2.8.0');
@@ -957,8 +946,11 @@ ${GUIDE}
     try {
       if (mkNew) {
         a.status = '生成中…'; renderAI();
-        for (const o of await askJSON(NEW_SYS, `【指令】${a.instr}${ctx}${a.ctx ? styleRef([]) : ''}`))
-          if (o && (o.content || o.name)) a.results.push({ uid: null, ok: true, data: { name: String(o.name || '新条目'), keys: norm.keys(o.keys), content: String(o.content || ''), type: o.type }, accept: { name: true, keys: true, content: true } });
+        const created = await askJSON(NEW_SYS, `【指令】${a.instr}${ctx}${a.ctx ? styleRef([]) : ''}`);
+        if (!a.cancel) {
+          for (const o of created)
+            if (o && (o.content || o.name)) a.results.push({ uid: null, ok: true, data: { name: String(o.name || '新条目'), keys: norm.keys(o.keys), content: String(o.content || ''), type: o.type }, accept: { name: true, keys: true, content: true } });
+        }
       } else {
         const parts = chunks(targets);
         for (let i = 0; i < parts.length && !a.cancel && aiBook === S.book; i++) {
@@ -966,6 +958,7 @@ ${GUIDE}
           const payload = parts[i].map(e => ({ uid: e.uid, name: A.name(e), keys: A.keys(e), content: e.content }));
           try {
             const out = await askJSON(editSys(f), `【指令】${a.instr}${ctx}${a.ctx ? styleRef(parts[i].map(x => x.uid)) : ''}\n\n【待修改条目】\n${JSON.stringify(payload)}`);
+            if (a.cancel) break;
             for (const o of out) {
               const e = parts[i].find(x => String(x.uid) === String(o?.uid)); if (!e) continue;
               const ch = {};
@@ -986,15 +979,23 @@ ${GUIDE}
       if (aiBook !== S.book) {
         a.results = []; a.failed = [];
         a.status = '已切换世界书，本次建议已丢弃';
-      } else if (a.cancel) a.status = '已取消';
+      } else if (a.cancel) {
+        // 0.13.1：取消即丢弃全部在途 / 已收集建议，避免「已取消」状态旁还挂着可应用按钮
+        a.results = []; a.failed = [];
+        a.status = '已取消';
+        logAI.info('AI 生成已取消', { scope: a.scope });
+      }
       else if (a.failed.length) a.status = `完成：${a.results.length} 项建议；${a.failed.length} 批失败（可重试失败批次）`;
       else if (a.results.length) a.status = `完成：${a.results.length} 项建议，请检查后应用`;
       // issue #1 §6：「没有给出任何修改」会让只读审查被误判为失败；改成准确的编辑模式文案
       else a.status = '模型未返回可应用的条目修改（若只想审查、不改条目，请用「工具 → AI 审查」）';
     } catch (err) {
-      logAI.error('AI 调用失败', { scope: a.scope, error: errMeta(err) });
       if (aiBook !== S.book) { a.results = []; a.failed = []; a.status = '已切换世界书，本次建议已丢弃'; }
-      else { a.status = ''; toast.error('AI 调用失败：' + (err.message || err)); }
+      else if (a.cancel) { a.results = []; a.failed = []; a.status = '已取消'; logAI.info('AI 生成已取消', { scope: a.scope }); }
+      else {
+        logAI.error('AI 调用失败', { scope: a.scope, error: errMeta(err) });
+        a.status = ''; toast.error('AI 调用失败：' + (err.message || err));
+      }
     }
     a.busy = false; renderAI();
   }
@@ -1019,6 +1020,7 @@ ${GUIDE}
       const payload = items.map(e => ({ uid: e.uid, name: A.name(e), keys: A.keys(e), content: e.content }));
       try {
         const out = await askJSON(editSys(f), `【指令】${a.instr}${a.ctx ? styleRef(items.map(x => x.uid)) : ''}\n\n【待修改条目】\n${JSON.stringify(payload)}`);
+        if (a.cancel) break;
         if (a.book !== S.book) {
           a.results = []; a.failed = [];
           a.status = '已切换世界书，重试已中止';
@@ -1040,7 +1042,9 @@ ${GUIDE}
         logAI.warn('AI 失败批次重试仍失败', { uids: batch.uids, error: errMeta(err) });
       }
     }
-    a.status = a.failed.length ? `重试完成：${succeeded} 批成功，${a.failed.length} 批仍失败` : `重试完成：${succeeded} 批成功`;
+    a.status = a.cancel
+      ? `已取消重试（${succeeded} 批已成功）`
+      : (a.failed.length ? `重试完成：${succeeded} 批成功，${a.failed.length} 批仍失败` : `重试完成：${succeeded} 批成功`);
     a.busy = false; renderAI();
   }
   async function applyAI() {
@@ -1808,6 +1812,7 @@ ${GUIDE}
         renderAudit();
         try {
           const outcome = await auditWithFallback(batches[i], i + 1, batches.length);
+          if (a.cancel) break;
           parts.push(...outcome.parts);
           skipped.push(...outcome.skipped);
           if (outcome.parts.some(part => part.meta.degraded)) degraded = true;
