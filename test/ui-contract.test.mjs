@@ -368,6 +368,8 @@ test('0.13.1 release guard, CI and cancel-race contracts are wired',()=>{
   assert.match(editor,/a\.status = '已取消审查（未生成报告）'/);
   assert.match(editor,/a\.results = \[\]; a\.failed = \[\];\r?\n\s+a\.status = '已取消';/);
   assert.match(editor,/已取消重试/);
+  // 重试入口必须复位上次取消标记，否则重试会被立即打断
+  assert.match(editor,/a\.busy = true; a\.cancel = false; a\.status = `重试/);
   // 日志摘要统一由 logger 导出（编辑器不再自持实现）
   assert.match(read('src/logger.js'),/export function safeLogText\(/);
   assert.match(read('src/logger.js'),/export function errMeta\(/);
