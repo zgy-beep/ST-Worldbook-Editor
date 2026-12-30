@@ -1004,7 +1004,7 @@ ${GUIDE}
     if (a.busy || !a.failed.length) return;
     if (a.book && a.book !== S.book) return toast.warning('当前世界书已切换，无法重试此前失败的建议');
     const f = Object.keys(a.f).filter(k => a.f[k]);
-    a.busy = true; a.status = `重试 ${a.failed.length} 批失败…`; renderAI();
+    a.busy = true; a.cancel = false; a.status = `重试 ${a.failed.length} 批失败…`; renderAI();
     const failed = a.failed.slice();
     let succeeded = 0;
     for (const batch of failed) {
