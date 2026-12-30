@@ -2260,6 +2260,49 @@ try {
   assert.equal(afterLimitUi.warn, false);
   assert.equal(afterLimitUi.addDisabled, false, '删除到上限以下后添加按钮恢复可用');
   assert.equal(afterLimitUi.preview.includes('超出上限'), false);
+  // 0.25.0：破限页编辑 / 预览视图切换（仅内存，切页保留）
+  await page.locator('[data-a=jbview][data-k=preview]').click();
+  await page.waitForFunction(() => document.querySelector('#wbe-jb')?.classList.contains('wbe-jbview-preview'));
+  const viewPreview = await page.evaluate(() => ({
+    cls: document.querySelector('#wbe-jb')?.classList.contains('wbe-jbview-preview'),
+    pressedEdit: document.querySelector('[data-a=jbview][data-k=edit]')?.getAttribute('aria-pressed'),
+    pressedPreview: document.querySelector('[data-a=jbview][data-k=preview]')?.getAttribute('aria-pressed'),
+    preVisible: getComputedStyle(document.querySelector('#wbe-acc-jb-pre')).display !== 'none',
+    postVisible: getComputedStyle(document.querySelector('#wbe-acc-jb-post')).display !== 'none',
+    testVisible: (() => {
+      const el = [...document.querySelectorAll('#wbe-jb .wbe-card')].find(c => c.textContent.includes('试跑一次'));
+      return !!el && getComputedStyle(el).display !== 'none';
+    })(),
+    previewVisible: getComputedStyle(document.querySelector('#wbe-jbpreview')).display !== 'none',
+    previewHasTask: (document.querySelector('#wbe-jbpreview')?.textContent || '').includes('【任务说明 + 文风 + 内容】'),
+    stored: settings.st_worldbook_editor.jbView,
+  }));
+  assert.equal(viewPreview.cls, true);
+  assert.equal(viewPreview.pressedEdit, 'false');
+  assert.equal(viewPreview.pressedPreview, 'true');
+  assert.equal(viewPreview.preVisible, false, '预览视图应隐藏前置消息卡片区');
+  assert.equal(viewPreview.postVisible, false, '预览视图应隐藏后置消息卡片区');
+  assert.equal(viewPreview.testVisible, false, '预览视图应隐藏试跑卡');
+  assert.equal(viewPreview.previewVisible, true);
+  assert.equal(viewPreview.previewHasTask, true);
+  assert.equal(viewPreview.stored, undefined, '视图状态仅内存，不写设置');
+  await page.locator('.nvui-bottom-nav-item[data-key="entries"]').click();
+  await page.locator('.nvui-bottom-nav-item[data-key="jb"]').click();
+  await page.waitForFunction(() => document.querySelector('#wbe-jb')?.classList.contains('wbe-jbview-preview'));
+  await page.locator('[data-a=jbview][data-k=edit]').click();
+  await page.waitForFunction(() => !document.querySelector('#wbe-jb')?.classList.contains('wbe-jbview-preview'));
+  const viewEdit = await page.evaluate(() => ({
+    pressedEdit: document.querySelector('[data-a=jbview][data-k=edit]')?.getAttribute('aria-pressed'),
+    pressedPreview: document.querySelector('[data-a=jbview][data-k=preview]')?.getAttribute('aria-pressed'),
+    preVisible: getComputedStyle(document.querySelector('#wbe-acc-jb-pre')).display !== 'none',
+    postVisible: getComputedStyle(document.querySelector('#wbe-acc-jb-post')).display !== 'none',
+    stored: settings.st_worldbook_editor.jbView,
+  }));
+  assert.equal(viewEdit.pressedEdit, 'true');
+  assert.equal(viewEdit.pressedPreview, 'false');
+  assert.equal(viewEdit.preVisible, true);
+  assert.equal(viewEdit.postVisible, true);
+  assert.equal(viewEdit.stored, undefined);
   // 0.12.6：两区各有一行「这是排在哪儿的话」
   assert.match(await page.locator('#wbe-jbhint-pre').textContent(), /任务之前说的话/);
   assert.match(await page.locator('#wbe-jbhint-post').textContent(), /输出格式之前说的话/);

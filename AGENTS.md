@@ -349,6 +349,15 @@ npm run test:browser
   真实点击添加至 6 条 → 前置添加按钮禁用并提示「已达到上限 6 条，删除多余消息后才能继续添加」，后置不受影响；
   临时 7 条前置 → 摘要「7 条 · 超出上限 1 条」（警示色 + title）、添加仍禁用、预览提示「前置区有 7 条消息，超出上限 6 条；发送层不会截断，请删除多余消息」；
   删除后摘要回「未设置」、按钮恢复可用；恢复后摘要 / 按钮 / 预览与设置和验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设），覆盖层正常隐藏，无扩展报错。
+- **破限页编辑 / 预览视图切换（0.25.0，2026-12-30）**：`S.jbView`（`'edit' | 'preview'`，仅内存，默认 `'edit'`，禁止写入 `CFG`）；
+  `jbHTML()` 在启用开关下加 `#wbe-jbviewbar`（`data-a="jbview" data-k="edit|preview"`），`#wbe-jb` 构建时按视图加 `.wbe-jbview-preview`；
+  前置 / 后置区（`jbRegionHTML`）、自定义预设顺序卡、命名配置卡、试跑一次卡加 `.wbe-jb-edit-only`，CSS `#wbe-overlay .wbe-jbview-preview .wbe-jb-edit-only { display: none; }`；
+  `syncJbViewUi()` 同步 `#wbe-jb` 类与按钮 `is-secondary/is-ghost/aria-pressed`（`String(btn.data('k')) === view`），动作 `jbview` 调用它；构建完成后也调用一次。
+  切页保留由常驻 DOM 保证（不重建）。
+  测试：`ui-contract` 0.25.0 守卫（`jbview` 动作体 + 禁止 `CFG.jbView` + CSS 选择器）、冒烟覆盖切预览隐藏卡片区 / 试跑卡、按钮 `aria-pressed`、不写设置、
+  移动端底部导航切到 entries 再回 jb 视图保留、切回编辑恢复显示；测试总数 196。
+  变异验证 5 项全部捕获（默认视图改为 preview、视图动作不刷新 UI、视图状态写入设置、CSS 隐藏规则失效、预览视图不隐藏卡片）。
+  **冒烟坑**：此段流程处于移动端视口，切页要用 `.nvui-bottom-nav-item[data-key=...]`，`#wbe-tab-*` 此时不可见。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

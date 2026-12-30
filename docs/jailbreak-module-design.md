@@ -122,7 +122,7 @@
 
 ### 3.5 视图状态
 
-- 【提议】`S.jbView`：`edit | preview`，仅内存，默认 `edit`；切页保留（构建时挂载 `Worldbook-Editor.js:1690`，切页不重建 `test/browser-smoke.mjs:247-251`）。
+- `S.jbView`（0.25.0 已实现）：`edit | preview`，仅内存，默认 `edit`；切页保留（标签切换不重建页面 DOM）；预览视图隐藏 `.wbe-jb-edit-only`（消息卡片区、自定义预设顺序、命名配置、试跑卡）。
 - `S.jbFormat`（0.21.0 已实现）：`json | text`，仅内存，默认 `json`（优先暴露预填充风险）；`S.jbPreviewRetry`：`false` 首次 / `true` 重试，仅预览用，均不写设置、不改变真实操作的 format/retry。
 - 【提议】`S.jbUndo` / `S.jbPendingPreset`：一次快照、待确认预设 key，均仅内存；编辑或取消即清空。不新增 `layout` 键，不动现有命名空间（`runtime.js:16-32`）。
 
@@ -318,6 +318,7 @@ export const previewMessagePlan = ({ pre, post, format = 'json', retry = false }
 | 预览 role 状态徽标与已忽略 / 超限提示 | P2 | **0.22.0 已实现（只读预览）** | 步骤标注 `原样` / `模拟已接受 → user` / `末尾预填充` / `将降级 system` / `不支持，降级 system` / `未知 → system`；空 / 异常条目单独列出且不计入步骤；超过 6 条提示但不截断 |
 | 消息卡片实际状态徽标 | P2 | **0.23.0 已实现** | 卡片头部与预览共用 `describeMessageEntries` 徽标；未知 role 合成下拉项不改原值；输入不重建 textarea |
 | 消息数量边界体验 | P2 | **0.24.0 已实现** | 摘要超限显示「N 条 · 超出上限 M 条」警示色；达到 6 条禁用添加按钮；发送层仍不截断 |
+| 破限页编辑 / 预览视图切换 | P2 | **0.25.0 已实现** | `S.jbView` 仅内存、切页保留；预览视图隐藏消息卡片与管理卡，只留预览、token 估算与规则说明 |
 
 ## 10. 按文件拆分的实施步骤（原全量提议，本轮未按此顺序）
 

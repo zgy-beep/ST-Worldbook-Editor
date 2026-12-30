@@ -611,6 +611,24 @@ test('0.24.0 jailbreak message count boundary marks over-limit summary and disab
   assert.match(css,/#wbe-overlay \.nvui-acc-summary\.is-warn\s*\{/);
 });
 
+test('0.25.0 jailbreak page edit/preview view switch is memory-only and hides edit-only cards',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const css=read('src/styles/style.css');
+  assert.match(editor,/jbView: 'edit',/);
+  assert.match(editor,/function syncJbViewUi\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(editor.includes("data-a=\"jbview\" data-k=\"edit\""));
+  assert.ok(editor.includes("data-a=\"jbview\" data-k=\"preview\""));
+  assert.ok(editor.includes('wbe-jbview-preview'));
+  assert.ok(editor.includes('wbe-jb-edit-only'));
+  const viewBody=editor.match(/jbview\(el\) \{[\s\S]*?\n    \}/)?.[0] || '';
+  assert.match(viewBody,/String\(el\.data\('k'\)\) === 'preview'/);
+  assert.match(viewBody,/S\.jbView = next/);
+  assert.match(viewBody,/syncJbViewUi\(\)/);
+  assert.match(editor,/refreshJbSum\(\);\s*\n\s*syncJbViewUi\(\);/);
+  assert.equal(editor.includes('CFG.jbView'),false,'视图状态不得写入设置');
+  assert.match(css,/#wbe-overlay \.wbe-jbview-preview \.wbe-jb-edit-only\s*\{\s*display: none;\s*\}/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

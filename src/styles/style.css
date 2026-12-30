@@ -380,6 +380,11 @@
     color: var(--nvui-warn);
 }
 
+/* 破限页编辑 / 预览视图：预览视图隐藏消息卡片与管理卡，只留预览、token 估算与规则提示（0.25.0） */
+#wbe-overlay .wbe-jbview-preview .wbe-jb-edit-only {
+    display: none;
+}
+
 #wbe-overlay .wbe-grip:hover {
     color: var(--nvui-text);
 }

@@ -231,6 +231,8 @@ export function initializeEditor(runtime) {
     /** 预览用的任务格式（json | text）与首次 / 重试状态；只在内存里，不改变真实请求的 format / retry。 */
     jbFormat: 'json',
     jbPreviewRetry: false,
+    /** 破限页视图（edit | preview）：仅内存，默认 edit；切页保留，不写设置。 */
+    jbView: 'edit',
   };
   // 破限预设的内联表单状态，只存在内存里，不写入设置
   const jbPresetUi = { mode: '', name: '', error: '', targetId: '', pending: null, importDraft: null, bundleDraft: null };
@@ -3299,6 +3301,17 @@ ${GUIDE}
         .attr('aria-pressed', String(on));
     });
   }
+  /** 0.25.0：破限页编辑 / 预览视图切换（仅内存，不写设置；切页保留由常驻 DOM 保证）。 */
+  function syncJbViewUi() {
+    const view = S.jbView === 'preview' ? 'preview' : 'edit';
+    const host = $('#wbe-jb', root);
+    if (host.length) host.toggleClass('wbe-jbview-preview', view === 'preview');
+    $('[data-a=jbview]', root).each(function () {
+      const btn = $(this);
+      const on = String(btn.data('k')) === view;
+      btn.toggleClass('is-secondary', on).toggleClass('is-ghost', !on).attr('aria-pressed', String(on));
+    });
+  }
   /** G10：只读的最终消息顺序预览（前置 → 任务 → 后置 → 契约 → 重试 → assistant 预填充）。 */
   function renderJbPreview() {
     syncJbPreviewUi();
@@ -3408,7 +3421,7 @@ ${GUIDE}
   }
   function jbRegionHTML(kind) {
     const r = jbRegion(kind);
-    return `<div class="nvui-acc is-open" id="wbe-acc-jb-${kind}">
+    return `<div class="nvui-acc is-open wbe-jb-edit-only" id="wbe-acc-jb-${kind}">
       <button type="button" class="nvui-acc-head" aria-expanded="true"><span class="nvui-acc-title">${ico(r.icon)}${r.label}</span><span class="nvui-acc-summary" id="${r.sum}"></span><i class="nvui-acc-chev" aria-hidden="true"></i></button>
       <div class="nvui-acc-body"><div class="nvui-acc-inner">
         <p class="nvui-hint" id="wbe-jbhint-${kind}">${kind === 'pre'
@@ -3517,10 +3530,17 @@ ${GUIDE}
     const current = list.find(preset => preset.id === S.jbPresetSel) || list[0] || null;
     const canCustom = !!current && !current.builtin;
     const jbOn = jbEnabled();
+    const jbView = S.jbView === 'preview' ? 'preview' : 'edit';
     return `<div class="nvui-panel-heading"><span class="nvui-section-title">破限提示词</span><span class="nvui-badge" id="wbe-jbbadge">${jbOn ? '对所有 AI 请求生效' : '已关闭：不附加破限消息'}</span></div>
       <div class="wbe-form">
         <div class="wbe-bar">
           <label class="wbe-ln wbe-jbenabled"><input type="checkbox" id="wbe-jbenabled" class="nvui-checkbox"${jbOn ? ' checked' : ''}> <span>启用破限编排（关闭后 AI 请求不附加前置 / 后置消息；预设与内容保留）</span></label>
+        </div>
+        <div class="wbe-bar" id="wbe-jbviewbar">
+          <span class="nvui-hint">视图</span>
+          <button type="button" class="nvui-btn is-sm ${jbView === 'edit' ? 'is-secondary' : 'is-ghost'}" data-a="jbview" data-k="edit" aria-pressed="${jbView === 'edit' ? 'true' : 'false'}" title="显示消息卡片与全部编辑控件">编辑</button>
+          <button type="button" class="nvui-btn is-sm ${jbView === 'preview' ? 'is-secondary' : 'is-ghost'}" data-a="jbview" data-k="preview" aria-pressed="${jbView === 'preview' ? 'true' : 'false'}" title="只显示编排预览、token 估算与规则提示，隐藏消息卡片">预览</button>
+          <span class="nvui-hint">视图切换只存内存，不写入设置，切页后保留</span>
         </div>
         <div class="wbe-bar">
           <label class="wbe-mini wbe-mini-grow"><span>预设</span><select id="wbe-jbpreset" class="nvui-input">${jbPresetOptions(current?.id)}</select></label>
@@ -3542,11 +3562,11 @@ ${GUIDE}
         </div>
         <p class="nvui-hint" id="wbe-jbhint">套用会替换两个区域的现有内容，之后仍可自由编辑。</p>
         <div id="wbe-jbpreset-panel"></div>
-        <div class="wbe-card wbe-card-info">
+        <div class="wbe-card wbe-card-info wbe-jb-edit-only">
           <div class="wbe-ln"><b>自定义预设顺序</b><span class="nvui-hint">拖拽调整顺序（也可用上方上移 / 下移）</span></div>
           <div id="wbe-jbcustom-order" class="wbe-jborder"></div>
         </div>
-        <div class="wbe-card wbe-card-info">
+        <div class="wbe-card wbe-card-info wbe-jb-edit-only">
           <div class="wbe-ln"><b>命名配置（含启用开关）</b><span class="nvui-hint">可保存多套完整编排并随时切换</span></div>
           <div class="wbe-bar">
             <label class="wbe-mini wbe-mini-grow"><span>配置</span><select id="wbe-jbprofile" class="nvui-input">${jbProfileOptions(S.jbProfileSel)}</select></label>
@@ -3582,7 +3602,7 @@ ${GUIDE}
           <p class="nvui-hint" id="wbe-jbtok"></p>
           <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-secondary" data-a="jbnormalize">${ico('fa-broom')}规范化角色</button><span class="nvui-hint">把白名单外的角色降级为 system；后置区只保留最后一条 assistant 预填充</span></div>
         </div>
-        <div class="wbe-card wbe-card-accent">
+        <div class="wbe-card wbe-card-accent wbe-jb-edit-only">
           <div class="wbe-ln"><b>试跑一次</b><span class="nvui-hint">按当前编排发一条真实请求，看会不会被拒；只读，不写世界书</span></div>
           <label class="wbe-mini wbe-mini-grow"><span>测试指令</span><input id="wbe-jbtest" class="nvui-input" placeholder="用一句话说明想写什么"></label>
           <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-secondary" data-a="jbtry">试跑</button><span id="wbe-jbtestout" class="nvui-hint"></span></div>
@@ -4283,6 +4303,14 @@ ${GUIDE}
       renderJbPreview();
       logSet.debug('破限预览格式已切换', { format: S.jbFormat });
     },
+    /** 0.25.0：破限页编辑 / 预览视图切换，仅内存，不写设置、不影响真实请求。 */
+    jbview(el) {
+      const next = String(el.data('k')) === 'preview' ? 'preview' : 'edit';
+      if (S.jbView === next) return;
+      S.jbView = next;
+      syncJbViewUi();
+      logSet.debug('破限页视图已切换', { view: S.jbView });
+    },
     /** 0.21.0：预览用首次 / 重试切换（仅 JSON 生效），仅内存，不改变真实请求的 retry。 */
     jbpretry(el) {
       if (S.jbFormat === 'text') return;
@@ -4639,7 +4667,7 @@ ${GUIDE}
       </div>
     </div>`);
     $('#wbe-pane-ai', panel.body).html(`<div id="wbe-ai" class="wbe-fai wbe-page">${aiHTML()}</div>`);
-    $('#wbe-pane-jb', panel.body).html(`<div id="wbe-jb" class="wbe-fjb wbe-page">${jbHTML()}</div>`);
+    $('#wbe-pane-jb', panel.body).html(`<div id="wbe-jb" class="wbe-fjb wbe-page${S.jbView === 'preview' ? ' wbe-jbview-preview' : ''}">${jbHTML()}</div>`);
     renderJbDiff();
     $('#wbe-pane-tool', panel.body).html(`<div id="wbe-tool" class="wbe-ftool wbe-page">${toolHTML()}</div>`);
     $('#wbe-pane-set', panel.body).html(`<div id="wbe-set" class="wbe-fset wbe-page">${setHTML()}</div>`);
@@ -4651,6 +4679,7 @@ ${GUIDE}
     }
     // 破限区的摘要（几 条 / 未设置）由数据算出来，渲染时补一次
     refreshJbSum();
+    syncJbViewUi();
     syncJbPresetUi();
     syncJbEnabledUi();
     // 诊断日志先渲染一次（空态也有占位说明，避免折叠条展开后是一片空白）
