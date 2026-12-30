@@ -323,6 +323,16 @@ npm run test:browser
   临时 `accepted` + 普通前置 + 两条 assistant 后置 + 空白后置 → 徽标 `模拟已接受 → user` / `原样` / `将降级 system`（警示色）/ `末尾预填充`，
   已忽略项「已忽略（内容为空）后置第 2 条不会发送」且不计入步骤（6 步）；7 条后置 → 提示超出上限 6 条且仍列出全部 7 条；
   恢复后设置与验收前完全一致，`#wbe-overlay` 正常隐藏，无扩展报错。
+- **消息卡片实际状态徽标（0.23.0，2026-12-30）**：`src/ai-prompts.js` 新增内部 `scanRegion(kind, list)`（在 `scanMessages` 上补后置区预填充判定：
+  仅最后一条 assistant 标 `prefill` / `末尾预填充`，其余 assistant 标 `downgraded` / `将降级 system` 且 `role` 改为实际发送的 `system`）
+  并导出零依赖 `describeMessageEntries(kind, list)`（返回与入参逐项对齐的 entries，非法 kind / 非数组返回 `[]`，只读不改入参）；
+  `planMessages` 改用它，预览与卡片同源。
+  编辑器：`jbCard` 头部加 `.wbe-jbtag.wbe-jbstate`（role 下拉旁）与未知 role 合成项（`tool（未知，将降级）` / 后置 `模拟已接受（后置不支持，降级 system）`，
+  保留原值不自动改写）；`refreshJbCardStates()` 消费 `describeMessageEntries` 刷新文案 / `.is-warn` / `title`，由 `refreshJbSum()` 调用（输入、切 role、增删移动都会走到，不重建 textarea）。
+  样式 `#wbe-overlay .wbe-jbmsg-head .wbe-jbstate`。
+  测试：`test/ai-prompts.test.mjs` 新增 1 项（共 194）、`ui-contract` 0.23.0 守卫（含 `refreshJbSum` / `refreshJbCardStates` 函数体断言）、冒烟覆盖卡片徽标与警示色、
+  输入不重建 textarea、空内容徽标转原样、未知 role 合成项不改原值；变异验证 6 项全部捕获（后置不标末尾预填充、降级 assistant 不改实际角色、describeMessageEntries 恒空、
+  卡片状态刷新未接入、未知 role 合成项退化、卡片徽标不标警示色）。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

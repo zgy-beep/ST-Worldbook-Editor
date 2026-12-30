@@ -579,6 +579,26 @@ test('0.22.0 jailbreak preview role badges, dropped hints and limit warning are 
   assert.match(css,/#wbe-overlay \.wbe-jbdropped\s*\{/);
 });
 
+test('0.23.0 jailbreak message cards show send-state badges from pure function',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const prompts=read('src/ai-prompts.js');
+  const css=read('src/styles/style.css');
+  assert.match(prompts,/export function describeMessageEntries\(kind, list\)/);
+  assert.match(prompts,/function scanRegion\(kind, list\)/);
+  for(const token of [
+    'describeMessageEntries','refreshJbCardStates','wbe-jbstate',
+    '未知，将降级','模拟已接受（后置不支持，降级 system）','实际发送角色：',
+  ]) {
+    assert.ok(editor.includes(token),'editor 缺少 '+token);
+  }
+  const stateBody = editor.match(/function refreshJbCardStates\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(stateBody, /describeMessageEntries\(kind, jbList\(kind\)\)/);
+  const sumBody = editor.match(/function refreshJbSum\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(sumBody, /refreshJbCardStates\(\)/);
+  assert.match(sumBody, /renderJbPreview\(\)/);
+  assert.match(css,/#wbe-overlay \.wbe-jbmsg-head \.wbe-jbstate\s*\{/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

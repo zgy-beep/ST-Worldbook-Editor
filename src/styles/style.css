@@ -370,6 +370,11 @@
     color: var(--nvui-text-3);
 }
 
+#wbe-overlay .wbe-jbmsg-head .wbe-jbstate {
+    flex: 0 0 auto;
+    margin-right: 0;
+}
+
 #wbe-overlay .wbe-grip:hover {
     color: var(--nvui-text);
 }

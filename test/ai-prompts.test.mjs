@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildMessages, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from '../src/ai-prompts.js';
+import { buildMessages, describeMessageEntries, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from '../src/ai-prompts.js';
 
 const CONTRACT = '仅输出本次任务要求的有效JSON，不输出思考过程/说明/Markdown，保持原任务数组或对象结构';
 
@@ -688,4 +688,41 @@ test('previewMessagePlan 超出消息上限时给出 limit.over 提示且不截�
   const post = Array.from({ length: 8 }, (_, i) => ({ role: 'system', content: `后置${i + 1}` }));
   const overPost = previewMessagePlan({ post, maxMessages: 6 }).issues.find(issue => issue.code === 'limit.over');
   assert.match(overPost.message, /后置区有 8 条消息，超出上限 6 条/);
+});
+
+test('describeMessageEntries 给出与预览一致的逐条发送状态徽标', () => {
+  const pre = [
+    { role: 'system', content: '普通' },
+    { role: 'accepted', content: '已接受' },
+    { role: 'assistant', content: '前置 assistant' },
+    { role: 'tool', content: '未知' },
+    { role: 'system', content: '   ' },
+  ];
+  const post = [
+    { role: 'assistant', content: '前一条' },
+    { role: 'accepted', content: '后置 accepted' },
+    { role: 'user', content: '普通后置' },
+    { role: 'assistant', content: '末尾预填充\n\n' },
+    { role: 'system', content: 123 },
+  ];
+  const preEntries = describeMessageEntries('pre', pre);
+  const postEntries = describeMessageEntries('post', post);
+  assert.deepEqual(preEntries.map(e => e.badge), ['原样', '模拟已接受 → user', '将降级 system', '未知 → system', '已忽略（内容为空）']);
+  assert.deepEqual(preEntries.map(e => e.role), ['system', 'user', 'system', 'system', '']);
+  assert.equal(preEntries[2].configuredRole, 'assistant');
+  assert.deepEqual(postEntries.map(e => e.badge), ['将降级 system', '不支持，降级 system', '原样', '末尾预填充', '已忽略（类型异常）']);
+  assert.deepEqual(postEntries.map(e => e.role), ['system', 'system', 'user', 'assistant', '']);
+  assert.equal(postEntries[0].status, 'downgraded');
+  assert.equal(postEntries[0].configuredRole, 'assistant');
+  assert.equal(postEntries[3].status, 'prefill');
+  assert.equal(postEntries[3].content, '末尾预填充\n\n', '预填充尾部空白保留');
+  assert.equal(pre[2].role, 'assistant', '只读扫描不得改写入参');
+  assert.equal(pre[2].content, '前置 assistant');
+  // 卡片徽标与预览 steps / dropped 完全一致
+  const plan = previewMessagePlan({ pre, post });
+  const stepBadges = plan.steps.filter(s => s.kind === 'pre' || s.kind === 'post' || s.kind === 'prefill').map(s => s.badge);
+  assert.deepEqual([...preEntries, ...postEntries].filter(e => !e.dropped).map(e => e.badge), stepBadges);
+  assert.deepEqual(plan.dropped.map(d => d.badge), [preEntries[4].badge, postEntries[4].badge]);
+  assert.deepEqual(describeMessageEntries('other', pre), []);
+  assert.deepEqual(describeMessageEntries('pre', null), []);
 });

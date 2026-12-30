@@ -2134,6 +2134,81 @@ try {
   const cleanedPreview = await page.locator('#wbe-jbpreview').textContent();
   assert.equal(cleanedPreview.includes('已忽略'), false);
   assert.equal(cleanedPreview.includes('超出上限'), false);
+  // 0.23.0：消息卡片头部实际状态徽标（与预览同源）、输入不重建 textarea、未知 role 合成项
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.locator('#wbe-jbpre .wbe-jbrole').last().selectOption('accepted');
+  await page.locator('#wbe-jbpre .wbe-jbtext').last().fill('卡片已接受');
+  const sameNode = await page.evaluate(() => {
+    const el = document.querySelector('#wbe-jbpre .wbe-jbtext');
+    el.__wbeProbe = 1;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    const again = document.querySelector('#wbe-jbpre .wbe-jbtext');
+    return { same: again === el, probe: again.__wbeProbe === 1 };
+  });
+  assert.deepEqual(sameNode, { same: true, probe: true }, '输入不得重建 textarea');
+  await page.waitForFunction(() => document.querySelector('#wbe-jbpre .wbe-jbstate')?.textContent === '模拟已接受 → user');
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.locator('#wbe-jbpost .wbe-jbrole').last().selectOption('assistant');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('第一条 assistant');
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.locator('#wbe-jbpost .wbe-jbrole').last().selectOption('assistant');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('最后预填充');
+  await page.waitForFunction(() => {
+    const states = [...document.querySelectorAll('#wbe-jbpost .wbe-jbstate')].map(el => el.textContent);
+    return states.length === 2 && states[0] === '将降级 system' && states[1] === '末尾预填充';
+  });
+  const cardStates = await page.evaluate(() => ({
+    post: [...document.querySelectorAll('#wbe-jbpost .wbe-jbstate')].map(el => ({
+      text: el.textContent, warn: el.classList.contains('is-warn'), title: el.getAttribute('title'),
+    })),
+    pre: [...document.querySelectorAll('#wbe-jbpre .wbe-jbstate')].map(el => ({
+      text: el.textContent, warn: el.classList.contains('is-warn'), title: el.getAttribute('title'),
+    })),
+  }));
+  assert.equal(cardStates.post[0].warn, true, '降级徽标应为警示色');
+  assert.equal(cardStates.post[0].title, '实际发送角色：system');
+  assert.equal(cardStates.post[1].warn, false);
+  assert.equal(cardStates.post[1].title, '实际发送角色：assistant');
+  assert.equal(cardStates.pre[0].text, '模拟已接受 → user');
+  assert.equal(cardStates.pre[0].warn, false);
+  assert.equal(cardStates.pre[0].title, '实际发送角色：user');
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('#wbe-jbpost .wbe-jbstate')].some(el => el.textContent === '已忽略（内容为空）'));
+  const droppedState = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('#wbe-jbpost .wbe-jbstate')].find(n => n.textContent === '已忽略（内容为空）');
+    return { warn: el?.classList.contains('is-warn'), title: el?.getAttribute('title') };
+  });
+  assert.equal(droppedState.warn, true);
+  assert.equal(droppedState.title, '这条消息不会发送');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('补上内容');
+  await page.waitForFunction(() => [...document.querySelectorAll('#wbe-jbpost .wbe-jbstate')].every(el => el.textContent !== '已忽略（内容为空）'));
+  await page.evaluate(() => { document.activeElement?.blur?.(); settings.st_worldbook_editor.jbPre[0].role = 'tool'; });
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  const unknownOption = await page.evaluate(() => {
+    const sel = document.querySelector('#wbe-jbpre .wbe-jbrole');
+    const state = document.querySelector('#wbe-jbpre .wbe-jbstate');
+    return {
+      value: sel?.value,
+      label: sel?.selectedOptions?.[0]?.textContent,
+      state: state?.textContent,
+      warn: state?.classList.contains('is-warn'),
+      stored: settings.st_worldbook_editor.jbPre[0].role,
+    };
+  });
+  assert.equal(unknownOption.value, 'tool');
+  assert.match(unknownOption.label, /tool（未知，将降级）/);
+  assert.equal(unknownOption.state, '未知 → system');
+  assert.equal(unknownOption.warn, true);
+  assert.equal(unknownOption.stored, 'tool', '展示未知 role 不得改写原值');
+  await page.evaluate(() => { document.activeElement?.blur?.(); });
+  await page.evaluate(() => {
+    settings.st_worldbook_editor.jbPre = [];
+    settings.st_worldbook_editor.jbPost = [];
+  });
+  await page.locator('#wbe-jbenabled').uncheck();
+  await page.locator('#wbe-jbenabled').check();
+  await page.waitForFunction(() => (document.querySelector('#wbe-jbpreview')?.textContent || '').includes('【任务说明 + 文风 + 内容】'));
+  assert.equal((await page.locator('#wbe-jbpreview').textContent()).includes('已忽略'), false);
   // 0.12.6：两区各有一行「这是排在哪儿的话」
   assert.match(await page.locator('#wbe-jbhint-pre').textContent(), /任务之前说的话/);
   assert.match(await page.locator('#wbe-jbhint-post').textContent(), /输出格式之前说的话/);
