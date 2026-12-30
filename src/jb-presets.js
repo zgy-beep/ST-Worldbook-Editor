@@ -387,6 +387,158 @@ export function readCustomPresets(value) {
   return out;
 }
 
+/**
+ * 重命名自定义预设：只改 name，保留 id / 内容 / 未知字段，不修改入参。
+ * 其它损坏条目原样保留，不会被顺手清掉；内置预设不可重命名。
+ */
+export function renameCustomPreset(presets, id, rawName) {
+  if (!Array.isArray(presets)) return { ok: false, error: '自定义预设数据异常，未修改，请先修复。' };
+  if (!isCustomPresetId(id)) return { ok: false, error: '内置预设不可重命名。' };
+  const nameCheck = validatePresetName(rawName);
+  if (!nameCheck.ok) return { ok: false, error: nameCheck.error };
+  const index = presets.findIndex(preset => preset && typeof preset === 'object' && preset.id === id);
+  if (index < 0) return { ok: false, error: '要重命名的自定义预设已不存在。' };
+  const builtin = findBuiltinPresetByName(nameCheck.name);
+  if (builtin) return { ok: false, error: `名称与内置预设「${builtin.name}」相同，内置预设不可覆盖；请换一个名称。` };
+  const duplicate = readCustomPresets(presets).find(preset => preset.id !== id && preset.name === nameCheck.name);
+  if (duplicate) return { ok: false, error: `已存在同名自定义预设「${duplicate.name}」，请换一个名称。` };
+  const next = cloneDeep(presets);
+  if (next[index].name === nameCheck.name) {
+    return { ok: true, unchanged: true, presets: next, preset: cloneDeep(next[index]) };
+  }
+  next[index] = { ...next[index], name: nameCheck.name };
+  return { ok: true, unchanged: false, presets: next, preset: cloneDeep(next[index]) };
+}
+
+/**
+ * 一键规范化破限角色：与 buildMessages 的 normalizeMessages 规则保持一致，
+ * 只改 role，不动 content（包括 assistant 预填充的尾部空行）与空占位。
+ * - 前置区白名单：system / user / accepted；其余降级为 system。
+ * - 后置区白名单：system / user / assistant；其余降级为 system；多条 assistant 只保留最后一条，其余降级为 system。
+ */
+export function normalizeJailbreakRoles(pre, post) {
+  const normRole = role => (typeof role === 'string' ? role.trim().toLowerCase() : '');
+  const changes = [];
+  const normalizeRegion = (value, allowed, where) => {
+    if (!Array.isArray(value)) return [];
+    const list = cloneDeep(value);
+    list.forEach((message, index) => {
+      if (!message || typeof message !== 'object' || Array.isArray(message)) return;
+      const from = typeof message.role === 'string' ? message.role : String(message.role ?? '');
+      let to = normRole(message.role);
+      if (!allowed.includes(to)) to = 'system';
+      if (to !== from) {
+        message.role = to;
+        changes.push({ where, index, from, to });
+      }
+    });
+    return list;
+  };
+  const nextPre = normalizeRegion(pre, JB_PRE_ROLES, 'pre');
+  const nextPost = normalizeRegion(post, JB_POST_ROLES, 'post');
+  let lastAssistant = -1;
+  for (let i = nextPost.length - 1; i >= 0; i -= 1) {
+    if (nextPost[i] && typeof nextPost[i] === 'object' && nextPost[i].role === 'assistant') { lastAssistant = i; break; }
+  }
+  nextPost.forEach((message, index) => {
+    if (index === lastAssistant) return;
+    if (message && typeof message === 'object' && message.role === 'assistant') {
+      message.role = 'system';
+      changes.push({ where: 'post', index, from: 'assistant', to: 'system' });
+    }
+  });
+  return { pre: nextPre, post: nextPost, changed: changes.length, changes };
+}
+
+/* ---------------------- 破限自定义预设 JSON 导入导出 ---------------------- */
+
+export const PRESET_BUNDLE_KIND = 'wbe-jb-presets';
+export const PRESET_BUNDLE_SCHEMA_VERSION = 1;
+export const MAX_IMPORT_PRESETS = 100;
+
+/** 导出破限自定义预设为可迁移 JSON（只含 name / pre / post，不带本地 id、密钥或设备信息）。 */
+export function buildPresetBundle(value) {
+  return {
+    kind: PRESET_BUNDLE_KIND,
+    schemaVersion: PRESET_BUNDLE_SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    presets: readCustomPresets(value).map(preset => ({
+      name: preset.name,
+      pre: cloneJbMessages(preset.pre),
+      post: cloneJbMessages(preset.post),
+    })),
+  };
+}
+
+/** 校验导入的破限预设文件；跳过损坏、内置同名与文件内重名条目，结果独立深拷贝。 */
+export function validatePresetBundle(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '预设文件不是 JSON 对象。' };
+  }
+  if (raw.kind !== PRESET_BUNDLE_KIND) {
+    return { ok: false, error: '不是世界书编辑器的破限预设文件（kind 不匹配）。' };
+  }
+  if (raw.schemaVersion !== PRESET_BUNDLE_SCHEMA_VERSION) {
+    return { ok: false, error: `预设文件版本不受支持：${raw.schemaVersion}` };
+  }
+  if (!Array.isArray(raw.presets)) {
+    return { ok: false, error: '预设文件缺少 presets 数组。' };
+  }
+  const presets = [];
+  const seen = new Set();
+  let skipped = 0;
+  for (const item of raw.presets) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { skipped += 1; continue; }
+    const name = validatePresetName(item.name);
+    if (!name.ok) { skipped += 1; continue; }
+    const draft = validateJbDraft(item.pre, item.post);
+    if (!draft.ok) { skipped += 1; continue; }
+    if (findBuiltinPresetByName(name.name)) { skipped += 1; continue; }
+    if (seen.has(name.name)) { skipped += 1; continue; }
+    if (presets.length >= MAX_IMPORT_PRESETS) { skipped += 1; continue; }
+    seen.add(name.name);
+    presets.push({ name: name.name, pre: draft.pre, post: draft.post });
+  }
+  if (!presets.length) {
+    return {
+      ok: false,
+      error: skipped
+        ? '预设文件里没有可导入的预设（全部损坏、与内置预设同名或文件内重名）。'
+        : '预设文件里没有预设。',
+    };
+  }
+  return { ok: true, presets, skipped };
+}
+
+/**
+ * 把校验后的预设追加到现有自定义预设列表：
+ * 同名（内置或现有自定义）跳过，不覆盖；保留现有数组里的未知字段与损坏条目。
+ */
+export function mergeImportedPresets(existing, imported) {
+  if (!Array.isArray(existing)) return { ok: false, error: '自定义预设数据异常，未导入，请先修复。' };
+  const out = cloneDeep(existing);
+  const names = new Set(readCustomPresets(out).map(preset => preset.name));
+  const added = [];
+  let skipped = 0;
+  const source = Array.isArray(imported) ? imported : [];
+  for (const item of source) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { skipped += 1; continue; }
+    const name = validatePresetName(item.name);
+    if (!name.ok) { skipped += 1; continue; }
+    const draft = validateJbDraft(item.pre, item.post);
+    if (!draft.ok) { skipped += 1; continue; }
+    if (findBuiltinPresetByName(name.name) || names.has(name.name) || added.length >= MAX_IMPORT_PRESETS) {
+      skipped += 1;
+      continue;
+    }
+    const preset = createCustomPreset({ name: name.name, pre: draft.pre, post: draft.post });
+    names.add(name.name);
+    out.push(preset);
+    added.push(preset);
+  }
+  return { ok: true, presets: out, added, skipped, firstId: added[0]?.id || '' };
+}
+
 /* ---------------------- G15：配置与预设备份（不含密钥） ---------------------- */
 
 export const CONFIG_SCHEMA_VERSION = 1;
