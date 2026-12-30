@@ -228,6 +228,8 @@ npm run test:browser
   导入先写 `jbPresetUi.importDraft` 并渲染内联预览（确认前不落盘），导出文件名 `st-worldbook-editor-jb-presets.json`；
   `data-a="jbnormalize|jbnormalizego"` 走 `S.jbDiff.kind === 'normalize'` 差异预览，确认前压入 5 步撤销栈。
   测试：`test/jb-presets.test.mjs` 21 项、`ui-contract` 静态守卫、冒烟覆盖重命名拒绝 / 导出导入预览 / 角色规范化；测试总数 165。
+  实机只读回归（ST 1.19.0，1280×800）：面板 720×752（94vh）、5 Tab、新工具栏按钮可见、选中自定义预设可打开重命名并预填、
+  导出下载 `st-worldbook-editor-jb-presets.json`、空预设导入被拒、规范化无写入；全程设置未变、覆盖层正常关闭、无扩展报错。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
