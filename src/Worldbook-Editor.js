@@ -14,12 +14,14 @@ import {
 } from './audit-prompts.js';
 import {
   auditStaleness,
+  buildSavedAudit,
   countSeverities,
   describeSources,
   fingerprintEntries,
   mergeAuditReports,
   normalizeAuditReport,
   parseAuditMarkdown,
+  restoreSavedAudit,
 } from './audit-report.js';
 import { classifyKeyword, isRedosPattern } from './health-rules.js';
 import { errMeta, getLogger, safeLogText } from './logger.js';
@@ -207,6 +209,7 @@ export function initializeEditor(runtime) {
   let root = null, panel = null, closeBtnEl = null, built = false;
   let capKey = null, capClick = null, beforeUnloadHandler = null;
   let qTimer = null, dragCleanup = null, loadSeq = 0, actQueue = Promise.resolve();
+  let auditRestored = false;
   const CFG = runtime.getSettings();
   // 「设置 → 诊断日志 → 详细日志」开关：debug 打开才记录请求元信息等细节
   log.setLevel(CFG.debug ? 'debug' : 'info');
@@ -446,6 +449,7 @@ export function initializeEditor(runtime) {
     if (!S.books.includes(S.book)) S.book = S.books[0] || '';
     log.debug('世界书列表已加载', { count: S.books.length, current: S.book || '（未选择）' });
     await loadEntries();
+    restoreSavedAuditIfAny();
   }
   async function loadEntries(keep) {
     const book = S.book, seq = ++loadSeq;
@@ -1593,6 +1597,59 @@ ${GUIDE}
   function directionText(key) {
     return (FIX_DIRECTIONS.find(item => item.key === key) || {}).label || '由 AI 给出具体修改';
   }
+  function clearSavedAudit() {
+    if (CFG.auditSaved == null) return;
+    CFG.auditSaved = null;
+    saveCfg();
+  }
+  function persistAudit(report, meta) {
+    const saved = buildSavedAudit(report, meta);
+    if (!saved) {
+      CFG.auditSaved = null;
+      saveCfg();
+      logAI.warn('审查报告无法保存到本地（结构异常或超过大小上限）', { conflicts: report?.conflicts?.length || 0 });
+      toast.warning('审查报告过大，未保存到本地；刷新后会丢失，请先复制或截图');
+      return;
+    }
+    CFG.auditSaved = saved;
+    saveCfg();
+    logAI.info('审查报告已保存到本地设置', { conflicts: report.conflicts.length, chars: saved.meta.chars });
+  }
+  function restoreSavedAuditIfAny() {
+    if (auditRestored) return;
+    auditRestored = true;
+    const raw = CFG.auditSaved;
+    if (!raw) return;
+    const restored = restoreSavedAudit(raw, { book: S.book, entries: S.entries });
+    if (!restored.ok) {
+      logAI.warn('本地留存的审查报告无法恢复，已清除', { reason: restored.error });
+      CFG.auditSaved = null;
+      saveCfg();
+      return;
+    }
+    const a = S.audit;
+    a.report = restored.report;
+    a.meta = restored.meta;
+    a.selected.clear();
+    a.fix = null;
+    a.fixDraft = null;
+    a.lastFix = null;
+    const counts = countSeverities(a.report);
+    const stale = auditStaleness(a.report, { book: S.book, entries: S.entries });
+    const summary = a.report.conflicts.length
+      ? `发现 ${a.report.conflicts.length} 处矛盾（致命 ${counts.致命} / 中等 ${counts.中等} / 轻微 ${counts.轻微}）`
+      : '未发现矛盾';
+    a.status = stale.stale
+      ? `已恢复上次审查报告：${stale.reason}，已失效，请重新审查`
+      : `已恢复上次审查报告：${summary}`;
+    if (!stale.stale && restored.meta.failed) a.status += `；${restored.meta.failed} 批失败，结果可能不完整`;
+    if (restored.meta.skipped.length) a.status += `；${restored.meta.skipped.length} 条因上游审核跳过（未审查）`;
+    if (a.report.meta.degraded) a.status += '；模型返回表格，已降级解析（无跳转 / 不可快速修复）';
+    logAI.info('已恢复上次保存的审查报告', {
+      book: a.report.meta.book, conflicts: a.report.conflicts.length, stale: stale.stale, savedAt: restored.savedAt,
+    });
+    renderAudit();
+  }
   function renderAuditStatus() {
     if (!root) return;
     const a = S.audit;
@@ -1619,6 +1676,7 @@ ${GUIDE}
       a.meta?.truncated ? `${a.meta.truncated} 条正文截断` : '',
       a.meta?.skipped?.length ? `${a.meta.skipped.length} 条审核跳过` : '',
       m.degraded ? '表格降级解析' : '',
+      CFG.auditSaved ? '已本地保存（刷新可恢复）' : '',
       w.unlocated ? `${w.unlocated} 个来源无法定位` : '',
       w.unverified ? `${w.unverified} 条引用未匹配原文` : '',
       a.lastFix
@@ -1663,9 +1721,12 @@ ${GUIDE}
     const a = S.audit;
     const checked = a.selected.has(String(conflict.id));
     const badge = AUDIT_SEVERITY_CLASS[conflict.severity] || 'is-warn';
-    const jump = conflict.sources.filter(source => source.uidValid).slice(0, 1)
-      .map(source => `<button type="button" class="nvui-btn is-sm is-ghost" data-a="goto" data-u="${esc(source.uid)}">跳转到《${esc(source.name)}》</button>`)
-      .join('');
+    const sameBook = String(S.audit.report?.meta?.book ?? '') === String(S.book);
+    const jump = sameBook
+      ? conflict.sources.filter(source => source.uidValid).slice(0, 1)
+        .map(source => `<button type="button" class="nvui-btn is-sm is-ghost" data-a="goto" data-u="${esc(source.uid)}">跳转到《${esc(source.name)}》</button>`)
+        .join('')
+      : '';
     const canFix = conflict.locatable && !stale;
     return `<div class="wbe-card wbe-mt-1" id="wbe-audit-c-${esc(conflict.id)}">
       <div class="wbe-audit-head">
@@ -1751,6 +1812,7 @@ ${GUIDE}
     const truncated = targets.filter(entry => auditEntryView(entry).truncated).length;
     a.busy = true; a.cancel = false; a.report = null; a.meta = null; a.selected.clear();
     a.fix = null; a.fixDraft = null; a.lastFix = null;
+    clearSavedAudit();
     a.status = batches.length > 1 ? `审查中 1/${batches.length}…` : '审查中…';
     renderAudit();
     logAI.info('AI 审查开始', { entries: targets.length, batches: batches.length, chars, withChar: !!character });
@@ -1853,6 +1915,7 @@ ${GUIDE}
           failed,
           skipped: skipped.map(item => ({ uid: item.uid, name: item.name })),
         };
+        persistAudit(report, a.meta);
         const counts = countSeverities(report);
         if (a.cancel) a.status = `已取消审查：仅汇总先前完成的批次（${report.conflicts.length} 处矛盾）`;
         else if (!report.conflicts.length) a.status = '审查完成：未发现矛盾';
@@ -2025,6 +2088,7 @@ ${GUIDE}
     const a = S.audit;
     a.report = null; a.meta = null; a.status = ''; a.lastFix = null;
     a.selected.clear(); a.fix = null; a.fixDraft = null;
+    clearSavedAudit();
     renderAudit();
   }
   function auditSync(el) {

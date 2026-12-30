@@ -37,6 +37,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   jbCustomPresets: [],
   // 上次使用的 AI 范围（cur / sel / all / new）：续用同一批条目时不用每次重选
   aiScope: 'cur',
+  // 上次 AI 审查报告（worldbook-audit/v1）本地留存：刷新后可恢复，来源书或条目指纹不匹配时判定失效
+  auditSaved: null,
   // 诊断日志：开启后记录 debug 级（AI 请求元信息、保存/加载细节等），默认关闭
   debug: false,
 });
