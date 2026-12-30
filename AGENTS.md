@@ -379,6 +379,9 @@ npm run test:browser
   测试：`ui-contract` 0.27.0 守卫（`jbLastFocus`、focus 事件绑定、`revealJbEl` / `focusJbField` 函数体、三个动作的调用）、冒烟覆盖连续新增焦点、填 A/B/C 删除中间 / 末尾 / 唯一一条的焦点落点、上移后焦点与选区恢复、6 条时滚动位置保持（`evaluate` 直接点击避免 Playwright 自动滚动）、清空清理；测试总数 198。
   变异验证 8 项全部捕获（focus 事件去掉 focusout/select、jbadd 不聚焦、jbdel 固定回第一张、jbmove 不跟随、不恢复滚动、不恢复选区、不回退添加按钮、reveal 底部方向反转）。
   **冒烟坑**：点击结构按钮时焦点已离开文本域，选区必须在 `focusout` 时记录；滚动断言要直接 `evaluate` 点击按钮，Playwright `click` 会自动 scrollIntoView 干扰滚动位置。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
+  聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
+  恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，
