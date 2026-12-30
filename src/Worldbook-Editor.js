@@ -223,7 +223,7 @@ export function initializeEditor(runtime) {
     } catch (err) {
       logSet.warn('扩展设置保存失败', { error: errMeta(err) });
       toast.error('设置保存失败：' + (err.message || err));
-      return !result.fp || result.fp !== entryFingerprint(entry);
+      return false;
     }
   };
   if (CFG.sort) S.sort = CFG.sort;
@@ -915,7 +915,7 @@ ${GUIDE}
     if (result.uid === undefined || result.uid === null) return false;
     const entry = S.entries.find(item => String(item.uid) === String(result.uid));
     if (!entry) return true;
-    return false;
+    return !result.fp || result.fp !== entryFingerprint(entry);
   }
   function aiStaleInfo() {
     const a = S.ai;
