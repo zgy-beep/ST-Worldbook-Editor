@@ -123,7 +123,7 @@
 ### 3.5 视图状态
 
 - 【提议】`S.jbView`：`edit | preview`，仅内存，默认 `edit`；切页保留（构建时挂载 `Worldbook-Editor.js:1690`，切页不重建 `test/browser-smoke.mjs:247-251`）。
-- 【提议】`S.jbFormat`：`json | text`，仅内存，默认 `json`（优先暴露预填充风险）；`S.jbPreviewRetry`：`false` 首次 / `true` 重试，仅预览用，均不写设置、不改变真实操作的 format/retry。
+- `S.jbFormat`（0.21.0 已实现）：`json | text`，仅内存，默认 `json`（优先暴露预填充风险）；`S.jbPreviewRetry`：`false` 首次 / `true` 重试，仅预览用，均不写设置、不改变真实操作的 format/retry。
 - 【提议】`S.jbUndo` / `S.jbPendingPreset`：一次快照、待确认预设 key，均仅内存；编辑或取消即清空。不新增 `layout` 键，不动现有命名空间（`runtime.js:16-32`）。
 
 ## 4. 消息卡片与边界
@@ -314,7 +314,7 @@ export const previewMessagePlan = ({ pre, post, format = 'json', retry = false }
 | 多套命名配置 | P2 | **0.18.0 已实现** | 保存 / 更新 / 切换 / 重命名 / 删除；切换含启用开关，先差异预览并可撤销；最多 20 个 |
 | 拖拽排序 / token 粗估 | P2 | **0.19.0 已实现** | 拖拽只重排有效自定义预设并保留上移 / 下移；估算按字符粗估并明确标注非精确值 |
 | 预设 + 命名配置统一打包导入导出 | P2 | **0.20.0 已实现** | `wbe-jb-bundle` 含自定义预设与命名配置；导出只含白名单字段，导入先预览再追加、不覆盖同名 |
-| 全局格式开关 | P2 | 后续 | 本轮不做 |
+| 全局格式开关 | P2 | **0.21.0 已实现（只读预览）** | 预览可切换 JSON / 纯文本与首次 / 重试并显示契约正文；预填充 + JSON 给出警告；仅内存，不改变真实请求 |
 
 ## 10. 按文件拆分的实施步骤（原全量提议，本轮未按此顺序）
 

@@ -289,6 +289,15 @@ npm run test:browser
   `jbbundleexport`（两者都空时提示无内容，下载 `st-worldbook-editor-jb-bundle.json`）；工具栏按钮「导入打包 JSON」「导出打包 JSON」。
   测试：`test/jb-presets.test.mjs` 新增 3 项（共 32）、`ui-contract` 0.20.0 守卫、冒烟覆盖导出字段白名单与无 id / 密钥、导入预览跳过计数、取消不改设置、确认后追加 / 同名跳过 / 清理；测试总数 186。
   变异验证 5 项全部捕获（导出带 id、校验忽略版本、合并覆盖同名配置、确认前写入预设、确认后不写命名配置）。
+- **编排预览格式 / 重试切换（0.21.0，2026-12-30）**：`src/ai-prompts.js` 抽出内部 `planMessages`（`buildMessages` 只取 `.messages`，公开行为不变），
+  新增零依赖 `previewMessagePlan({ pre, post, format, retry })`，返回 `{ format, retry, steps, issues }`；
+  `steps` 每项 `{ kind: 'pre'|'task'|'post'|'contract'|'retry'|'prefill', role, content, index?, format? }`，JSON + 预填充时 `issues` 含 `{ code: 'prefill.json', level: 'warn', message }`；
+  非法格式降级 `json`、非 `true` 的 retry 不生效、不改入参。
+  编辑器：`S.jbFormat`（默认 `'json'`）/ `S.jbPreviewRetry`（默认 `false`）仅内存；预览卡片新增「任务格式」「预览状态」按钮（`data-a="jbfmt"` / `data-a="jbpretry"`），
+  `syncJbPreviewUi()` 同步禁用与 `aria-pressed`；`renderJbPreview()` 按 `plan.steps` 输出契约正文 / 重试提醒正文 / 预填充行与警告，并注明只读、不改变真实请求。
+  **jQuery `.data('k')` 对 `data-k="1"` 返回数字 1**，`jbpretry` / `syncJbPreviewUi` 必须用 `String(...) === '1'` 比较。
+  测试：`test/ai-prompts.test.mjs` 新增 2 项、`ui-contract` 0.21.0 守卫（含禁止 `CFG.jbFormat` / `CFG.jbPreviewRetry`）、冒烟覆盖默认 JSON / 重试 / 纯文本 / 真实请求不受影响 / 预填充警告；测试总数 189。
+  变异验证 5 项全部捕获（预览忽略 text、纯文本启用重试、去掉预填充警告、编辑器忽略格式切换、预览格式写入设置）。
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实自定义预设 2 个 / 命名配置 0 个）：导入 / 导出打包按钮可见；
   导出下载 `st-worldbook-editor-jb-bundle.json`（`wbe-jb-bundle` / schemaVersion 1，预设仅 `name/pre/post`，无 id / 密钥）；
   合成包预览「待导入 1 个自定义预设 / 1 个命名配置」「已跳过 6 条」，取消不改设置、焦点回导入按钮；

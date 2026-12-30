@@ -2013,6 +2013,59 @@ try {
     && settings.st_worldbook_editor.jbPost.length === 0);
   // G10：编排预览（只读）与单步撤销
   assert.match(await page.locator('#wbe-jbpreview').textContent(), /【任务说明 \+ 文风 \+ 内容】/);
+  // 0.21.0：编排预览的格式 / 重试切换（只读、仅内存，不改变真实请求）
+  const previewDefault = await page.locator('#wbe-jbpreview').textContent();
+  assert.match(previewDefault, /【输出格式契约（JSON）】仅输出本次任务要求的有效JSON/);
+  assert.match(previewDefault, /当前为「首次」预览/);
+  assert.equal(previewDefault.includes('上一次输出不是有效 JSON'), false, '首次预览不显示重试提醒正文');
+  await page.locator('[data-a=jbpretry][data-k="1"]').click();
+  const previewRetry = await page.locator('#wbe-jbpreview').textContent();
+  assert.match(previewRetry, /【重试提醒（JSON 重试时追加）】/);
+  assert.match(previewRetry, /上一次输出不是有效 JSON/);
+  assert.match(previewRetry, /当前为「重试」预览/);
+  await page.locator('[data-a=jbfmt][data-k=text]').click();
+  const previewText = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbpreview')?.textContent || '',
+    pressedJson: document.querySelector('[data-a=jbfmt][data-k=json]')?.getAttribute('aria-pressed'),
+    pressedText: document.querySelector('[data-a=jbfmt][data-k=text]')?.getAttribute('aria-pressed'),
+    retryDisabled: [...document.querySelectorAll('[data-a=jbpretry]')].every(btn => btn.disabled),
+    storedFormat: settings.st_worldbook_editor.jbFormat,
+    storedRetry: settings.st_worldbook_editor.jbPreviewRetry,
+  }));
+  assert.match(previewText.text, /【输出格式契约（纯文本）】仅输出本次任务要求的正文/);
+  assert.match(previewText.text, /纯文本预览，不追加 JSON 重试提醒/);
+  assert.equal(previewText.text.includes('上一次输出不是有效 JSON'), false, '纯文本预览不得显示 JSON 重试提醒');
+  assert.equal(previewText.pressedJson, 'false');
+  assert.equal(previewText.pressedText, 'true');
+  assert.equal(previewText.retryDisabled, true, '纯文本模式下重试按钮禁用');
+  assert.equal(previewText.storedFormat, undefined, '预览格式仅内存，不写设置');
+  assert.equal(previewText.storedRetry, undefined, '预览重试状态仅内存，不写设置');
+  // 预览切到「纯文本 + 重试」后，真实请求仍按任务自身格式发送，不受预览状态影响
+  await page.evaluate(() => { calls.length = 0; replyKind = 'text'; document.querySelector('#wbe-jbtestout').textContent = ''; });
+  await page.locator('#wbe-jbtest').fill('预览切换不影响真实请求');
+  await page.locator('[data-a=jbtry]').click();
+  await page.waitForFunction(() => calls.length === 1 && /通过/.test(document.querySelector('#wbe-jbtestout')?.textContent || ''));
+  const previewIndependent = await page.evaluate(() => calls[0]?.ordered_prompts || []);
+  assert.ok(previewIndependent.some(p => /仅输出本次任务要求的正文/.test(String(p.content))), '真实文本请求仍使用正文契约');
+  assert.equal(previewIndependent.some(p => /上一次输出不是有效 JSON/.test(String(p.content))), false, '首次请求不得带重试提醒');
+  await page.locator('[data-a=jbfmt][data-k=json]').click();
+  await page.locator('[data-a=jbpretry][data-k="0"]').click();
+  assert.match(await page.locator('#wbe-jbpreview').textContent(), /当前为「首次」预览/);
+  // 预填充 + JSON：预览给出警告；切到纯文本后警告消失
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.locator('#wbe-jbpost .wbe-jbrole').last().selectOption('assistant');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('好的，以下是正文：');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().dispatchEvent('input');
+  await page.waitForFunction(() => /存在 assistant 预填充且当前格式为 JSON/.test(document.querySelector('#wbe-jbpreview')?.textContent || ''));
+  assert.match(await page.locator('#wbe-jbpreview').textContent(), /【assistant 预填充（整条请求最后一条）】/);
+  await page.locator('[data-a=jbfmt][data-k=text]').click();
+  const previewTextPrefill = await page.locator('#wbe-jbpreview').textContent();
+  assert.equal(previewTextPrefill.includes('存在 assistant 预填充且当前格式为 JSON'), false, '纯文本预填充无解析风险');
+  assert.match(previewTextPrefill, /【assistant 预填充（整条请求最后一条）】/);
+  await page.locator('[data-a=jbfmt][data-k=json]').click();
+  await page.locator('[data-a=jbdel][data-k=post]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPost.length === 0);
+  assert.equal((await page.locator('#wbe-jbpreview').textContent()).includes('存在 assistant 预填充且当前格式为 JSON'), false);
   // 0.12.6：两区各有一行「这是排在哪儿的话」
   assert.match(await page.locator('#wbe-jbhint-pre').textContent(), /任务之前说的话/);
   assert.match(await page.locator('#wbe-jbhint-post').textContent(), /输出格式之前说的话/);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildMessages, detectRefusal, parseAIJSON, parseConflictTable, splitTextForRetry } from '../src/ai-prompts.js';
+import { buildMessages, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from '../src/ai-prompts.js';
 
 const CONTRACT = '仅输出本次任务要求的有效JSON，不输出思考过程/说明/Markdown，保持原任务数组或对象结构';
 
@@ -556,4 +556,68 @@ test('splitTextForRetry：非法 / 非正选项不死循环，返回原文单段
 test('parseAIJSON：开栏 4 反引号可由 3 反引号闭合，围栏内 JSON 优先', () => {
   const raw = '示例：\n````json\n[{"uid":1,"content":"正确条目"}]\n```\n示例结束';
   assert.deepEqual(parseAIJSON(raw, CONTRACT), [{ uid: 1, content: '正确条目' }]);
+});
+
+test('previewMessagePlan 与真实拼装一致：JSON 首次 / 重试与 text 契约', () => {
+  const pre = [{ role: 'system', content: 'PRE' }, { role: 'accepted', content: '已接受' }];
+  const post = [{ role: 'system', content: 'POST' }];
+  const first = previewMessagePlan({ pre, post, format: 'json' });
+  assert.equal(first.format, 'json');
+  assert.equal(first.retry, false);
+  assert.deepEqual(first.steps.map(step => step.kind), ['pre', 'pre', 'task', 'task', 'post', 'contract']);
+  assert.equal(first.steps[0].content, 'PRE');
+  assert.equal(first.steps[1].role, 'user');
+  assert.match(first.steps[1].content, /^（上一轮回复）已接受/);
+  assert.equal(first.steps[4].content, 'POST');
+  assert.equal(first.steps[5].format, 'json');
+  assert.match(first.steps[5].content, /仅输出本次任务要求的有效JSON/);
+  assert.deepEqual(first.issues, []);
+
+  const retry = previewMessagePlan({ pre, post, format: 'json', retry: true });
+  assert.equal(retry.retry, true);
+  assert.deepEqual(retry.steps.map(step => step.kind), ['pre', 'pre', 'task', 'task', 'post', 'contract', 'retry']);
+  assert.match(retry.steps[6].content, /上一次输出不是有效 JSON/);
+
+  const text = previewMessagePlan({ pre, post, format: 'text', retry: true });
+  assert.equal(text.format, 'text');
+  assert.equal(text.retry, false, 'text 不启用重试提醒');
+  assert.deepEqual(text.steps.map(step => step.kind), ['pre', 'pre', 'task', 'task', 'post', 'contract']);
+  assert.match(text.steps[5].content, /仅输出本次任务要求的正文/);
+  assert.equal(text.steps.some(step => step.kind === 'retry'), false);
+
+  const real = buildMessages({ system: '（任务说明，运行时填入）', user: '（任务内容，运行时填入）', pre, post, format: 'json', retry: true });
+  assert.deepEqual(retry.steps.map(step => ({ role: step.role, content: step.content })), real, '预览步骤必须与真实请求逐条一致');
+});
+
+test('previewMessagePlan 预填充移到最末，JSON 给出 prefill.json 警告，text 不警告', () => {
+  const post = [
+    { role: 'assistant', content: '前置 assistant' },
+    { role: 'system', content: '后置' },
+    { role: 'assistant', content: '好的，以下：\n\n' },
+  ];
+  const json = previewMessagePlan({ post, format: 'json' });
+  assert.deepEqual(json.steps.map(step => step.kind), ['task', 'task', 'post', 'post', 'contract', 'prefill']);
+  assert.equal(json.steps[2].role, 'system', '非最后一条 assistant 降级为 system 且保留原位');
+  assert.equal(json.steps[2].content, '前置 assistant');
+  assert.equal(json.steps[3].content, '后置');
+  assert.equal(json.steps[5].role, 'assistant');
+  assert.equal(json.steps[5].content, '好的，以下：\n\n', '预填充尾部空白保留');
+  assert.equal(json.issues.length, 1);
+  assert.equal(json.issues[0].code, 'prefill.json');
+  assert.equal(json.issues[0].level, 'warn');
+
+  const text = previewMessagePlan({ post, format: 'text' });
+  assert.deepEqual(text.issues, [], '纯文本预填充无解析风险');
+  const noPrefill = previewMessagePlan({ post: [{ role: 'system', content: 'POST' }], format: 'json' });
+  assert.deepEqual(noPrefill.issues, []);
+
+  const snapshot = JSON.stringify(post);
+  const fallback = previewMessagePlan({ post, format: 'xml', retry: 'yes' });
+  assert.equal(fallback.format, 'json', '非法格式降级为 json');
+  assert.equal(fallback.retry, false, '非 true 的重试参数不启用重试');
+  assert.equal(JSON.stringify(post), snapshot, '不得修改入参');
+  const empty = previewMessagePlan();
+  assert.deepEqual(empty.steps.map(step => step.kind), ['task', 'task', 'contract']);
+  assert.equal(empty.format, 'json');
+  assert.equal(empty.retry, false);
 });

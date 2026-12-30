@@ -1,5 +1,5 @@
 // 世界书编辑器 v0.12.8 · SillyTavern 标准扩展业务模块
-import { buildMessages, detectRefusal, parseAIJSON, parseConflictTable, splitTextForRetry } from './ai-prompts.js';
+import { buildMessages, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from './ai-prompts.js';
 import {
   AUDIT_PRESETS,
   AUDIT_SCHEMA,
@@ -227,6 +227,9 @@ export function initializeEditor(runtime) {
     jbUndo: [],
     /** 正在等待确认的覆盖操作：{ kind: 'apply' | 'profile' | 'normalize' | 'clear', ... }。 */
     jbDiff: null,
+    /** 预览用的任务格式（json | text）与首次 / 重试状态；只在内存里，不改变真实请求的 format / retry。 */
+    jbFormat: 'json',
+    jbPreviewRetry: false,
   };
   // 破限预设的内联表单状态，只存在内存里，不写入设置
   const jbPresetUi = { mode: '', name: '', error: '', targetId: '', pending: null, importDraft: null, bundleDraft: null };
@@ -3248,24 +3251,60 @@ ${GUIDE}
     if (badge.length) badge.text(on ? '对所有 AI 请求生效' : '已关闭：不附加破限消息');
     renderJbPreview();
   }
+  /** 预览的格式 / 重试切换按钮状态同步（仅内存状态，不写设置、不影响真实请求）。 */
+  function syncJbPreviewUi() {
+    const fmt = S.jbFormat === 'text' ? 'text' : 'json';
+    const retry = fmt === 'json' && S.jbPreviewRetry === true;
+    $('[data-a=jbfmt]', root).each(function () {
+      const on = $(this).data('k') === fmt;
+      $(this).toggleClass('is-secondary', on).toggleClass('is-ghost', !on).attr('aria-pressed', String(on));
+    });
+    $('[data-a=jbpretry]', root).each(function () {
+      const btn = $(this);
+      const want = String(btn.data('k')) === '1';
+      const on = fmt === 'json' && want === retry;
+      btn.prop('disabled', fmt !== 'json')
+        .attr('title', fmt !== 'json'
+          ? '纯文本任务不追加 JSON 重试提醒'
+          : (want ? '模拟 JSON 解析失败后的重试请求' : '首次请求不追加 JSON 重试提醒'))
+        .toggleClass('is-secondary', on).toggleClass('is-ghost', !on)
+        .attr('aria-pressed', String(on));
+    });
+  }
   /** G10：只读的最终消息顺序预览（前置 → 任务 → 后置 → 契约 → 重试 → assistant 预填充）。 */
   function renderJbPreview() {
+    syncJbPreviewUi();
     const box = $('#wbe-jbpreview', root);
     if (!box.length) return;
     const pre = jbList('pre'), post = jbList('post');
     const cut = text => { const s = String(text || '').replace(/\s+/g, ' ').trim(); return s.length > 36 ? `${s.slice(0, 36)}…` : (s || '（空）'); };
+    const plan = previewMessagePlan({ pre, post, format: S.jbFormat, retry: S.jbPreviewRetry });
     const rows = [];
     if (!jbEnabled()) rows.push('破限编排已关闭：以下前置 / 后置消息不会附加到 AI 请求（输出格式契约与重试加固仍保留）');
-    pre.forEach((m, i) => rows.push(`前置 ${i + 1} [${m.role || 'system'}] ${cut(m.content)}`));
-    rows.push('【任务说明 + 文风 + 内容】');
-    post.filter(m => m.role !== 'assistant').forEach((m, i) => rows.push(`后置 ${i + 1} [${m.role || 'system'}] ${cut(m.content)}`));
-    rows.push('【输出格式契约】');
-    rows.push('【重试提醒（仅 JSON 重试时）】');
-    const prefill = [...post].reverse().find(m => m.role === 'assistant');
-    if (prefill) rows.push(`【assistant 预填充（整条请求最后一条）】${cut(prefill.content)}`);
+    let preNo = 0, postNo = 0;
+    for (const step of plan.steps) {
+      if (step.kind === 'pre') rows.push(`前置 ${++preNo} [${step.role}] ${cut(step.content)}`);
+      else if (step.kind === 'task') {
+        if (step.role === 'system') rows.push('【任务说明 + 文风 + 内容】');
+      } else if (step.kind === 'post') rows.push(`后置 ${++postNo} [${step.role}] ${cut(step.content)}`);
+      else if (step.kind === 'contract') rows.push(`【输出格式契约（${step.format === 'text' ? '纯文本' : 'JSON'}）】${step.content}`);
+      else if (step.kind === 'retry') rows.push(`【重试提醒（JSON 重试时追加）】${step.content}`);
+      else if (step.kind === 'prefill') rows.push(`【assistant 预填充（整条请求最后一条）】${cut(step.content)}`);
+    }
+    const notes = [plan.format === 'json'
+      ? (plan.retry
+        ? '注：当前为「重试」预览，重试提醒追加在契约之后、预填充之前；纯文本任务不追加此提醒。'
+        : '注：当前为「首次」预览；JSON 输出解析失败重试时会额外追加一条重试提醒（可切换上方「重试」查看）。')
+      : '注：当前为纯文本预览，不追加 JSON 重试提醒。',
+      '本预览只读：不发起请求、不读写设置，也不改变真实任务的输出格式与重试行为。'];
     const lint = lintJailbreakMessages(pre, post);
+    const issueRows = [
+      ...plan.issues.map(item => `<div class="nvui-hint is-warn">⚠ ${esc(item.message)}</div>`),
+      ...lint.map(item => `<div class="nvui-hint">⚠ ${esc(item.message)}</div>`),
+    ];
     box.html(rows.map((row, i) => `<div class="nvui-hint">${i + 1}. ${esc(row)}</div>`).join('')
-      + lint.map(item => `<div class="nvui-hint">⚠ ${esc(item.message)}</div>`).join(''));
+      + notes.map(note => `<div class="nvui-hint">${esc(note)}</div>`).join('')
+      + issueRows.join(''));
     const est = estimateJailbreakTokens({ enabled: jbEnabled(), pre, post });
     const tokBox = $('#wbe-jbtok', root);
     if (tokBox.length) {
@@ -3484,6 +3523,14 @@ ${GUIDE}
         </div>
         <div class="wbe-card wbe-card-info">
           <div class="wbe-ln"><b>编排预览（只读）</b><span class="nvui-hint">按当前前置 / 后置消息计算的最终顺序</span></div>
+          <div class="wbe-bar">
+            <span class="nvui-hint">任务格式</span>
+            <button type="button" class="nvui-btn is-sm ${S.jbFormat === 'text' ? 'is-ghost' : 'is-secondary'}" data-a="jbfmt" data-k="json" aria-pressed="${S.jbFormat === 'text' ? 'false' : 'true'}">结构化 JSON</button>
+            <button type="button" class="nvui-btn is-sm ${S.jbFormat === 'text' ? 'is-secondary' : 'is-ghost'}" data-a="jbfmt" data-k="text" aria-pressed="${S.jbFormat === 'text' ? 'true' : 'false'}">纯文本</button>
+            <span class="nvui-hint">预览状态</span>
+            <button type="button" class="nvui-btn is-sm ${S.jbFormat !== 'text' && !S.jbPreviewRetry ? 'is-secondary' : 'is-ghost'}" data-a="jbpretry" data-k="0" aria-pressed="${S.jbFormat !== 'text' && !S.jbPreviewRetry ? 'true' : 'false'}"${S.jbFormat === 'text' ? ' disabled' : ''}>首次</button>
+            <button type="button" class="nvui-btn is-sm ${S.jbFormat !== 'text' && S.jbPreviewRetry ? 'is-secondary' : 'is-ghost'}" data-a="jbpretry" data-k="1" aria-pressed="${S.jbFormat !== 'text' && S.jbPreviewRetry ? 'true' : 'false'}"${S.jbFormat === 'text' ? ' disabled' : ''}>重试（仅 JSON）</button>
+          </div>
           <div id="wbe-jbpreview"></div>
           <p class="nvui-hint" id="wbe-jbtok"></p>
           <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-secondary" data-a="jbnormalize">${ico('fa-broom')}规范化角色</button><span class="nvui-hint">把白名单外的角色降级为 system；后置区只保留最后一条 assistant 预填充</span></div>
@@ -4180,6 +4227,23 @@ ${GUIDE}
         logSet.error('导出破限打包资产失败', { error: errMeta(err) });
         toast.error('导出失败：' + (err.message || err));
       }
+    },
+    /** 0.21.0：预览用任务格式切换（json | text），仅内存，不改变真实请求格式。 */
+    jbfmt(el) {
+      const next = el.data('k') === 'text' ? 'text' : 'json';
+      if (S.jbFormat === next) return;
+      S.jbFormat = next;
+      renderJbPreview();
+      logSet.debug('破限预览格式已切换', { format: S.jbFormat });
+    },
+    /** 0.21.0：预览用首次 / 重试切换（仅 JSON 生效），仅内存，不改变真实请求的 retry。 */
+    jbpretry(el) {
+      if (S.jbFormat === 'text') return;
+      const next = String(el.data('k')) === '1';
+      if (S.jbPreviewRetry === next) return;
+      S.jbPreviewRetry = next;
+      renderJbPreview();
+      logSet.debug('破限预览状态已切换', { retry: S.jbPreviewRetry });
     },
     jbnormalize() {
       if (!Array.isArray(CFG.jbPre) || !Array.isArray(CFG.jbPost)) {

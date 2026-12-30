@@ -537,6 +537,27 @@ test('0.20.0 jailbreak preset + profile bundle export/import is wired',()=>{
   assert.match(editor,/CFG\.jbCustomPresets = merged\.presets;\s*CFG\.jbProfiles = merged\.profiles;/);
 });
 
+test('0.21.0 jailbreak preview format/retry switch is wired and memory-only',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const prompts=read('src/ai-prompts.js');
+  assert.match(prompts,/export function previewMessagePlan\(/);
+  assert.match(prompts,/function planMessages\(/);
+  assert.match(prompts,/prefill\.json/);
+  for(const token of [
+    'previewMessagePlan','syncJbPreviewUi','jbfmt','jbpretry','jbFormat','jbPreviewRetry',
+    'data-a="jbfmt"','data-a="jbpretry"','结构化 JSON','重试（仅 JSON）',
+    '【输出格式契约（','【重试提醒（JSON 重试时追加）】',
+  ]) {
+    assert.ok(editor.includes(token),'缺少 '+token);
+  }
+  assert.match(prompts,/存在 assistant 预填充且当前格式为 JSON/);
+  assert.match(editor,/S\.jbFormat = next;/);
+  assert.match(editor,/S\.jbPreviewRetry = next;/);
+  assert.equal(editor.includes('CFG.jbFormat'), false, '预览格式不得写入设置');
+  assert.equal(editor.includes('CFG.jbPreviewRetry'), false, '预览重试状态不得写入设置');
+  assert.match(editor,/const messages = buildMessages\(\{ system, user, style: CFG\.style, pre: layers\.pre, post: layers\.post, format, retry \}\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

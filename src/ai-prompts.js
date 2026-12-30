@@ -99,7 +99,15 @@ function normalizeMessages(list, allowed, label) {
  * @param {{system: string, user: string, style?: string, pre?: Array<{role:string,content:string}>, post?: Array<{role:string,content:string}>, retry?: boolean, format?: 'json'|'text'}} params
  * @returns {Array<{role: 'system'|'user'|'assistant', content: string}>}
  */
-export function buildMessages({
+export function buildMessages(params) {
+  return planMessages(params).messages;
+}
+
+/**
+ * 内部唯一拼装实现：返回 messages 与等长 steps（供只读预览标注来源），
+ * 公开的 buildMessages 只取 messages，保证预览与真实请求不会各写一套顺序规则。
+ */
+function planMessages({
   system,
   user,
   style = '',
@@ -117,35 +125,74 @@ export function buildMessages({
 
   const styleText = textValue(style);
   const messages = [];
+  const steps = [];
+  const push = (message, kind, extra = {}) => {
+    messages.push(message);
+    steps.push({ kind, role: message.role, content: message.content, ...extra });
+  };
 
   // 分离预填充：只保留**最后一条** assistant 作 prefill，其余降级为 system 并留在原位
   // （顺序必须保持，否则用户精心排好的后置消息会被打乱）
+  const normalizedPre = normalizeMessages(pre, PRE_ROLES, '前置区');
+  normalizedPre.forEach((message, index) => push(message, 'pre', { index }));
+
   const normalizedPost = normalizeMessages(post, POST_ROLES, '后置区');
   let prefillIndex = -1;
   for (let i = normalizedPost.length - 1; i >= 0; i -= 1) {
     if (normalizedPost[i].role === 'assistant') { prefillIndex = i; break; }
   }
-  const postBody = normalizedPost
-    .map((msg, i) => {
-      if (i === prefillIndex) return null;
-      return msg.role === 'assistant' ? { role: 'system', content: msg.content } : msg;
-    })
-    .filter(Boolean);
+  const postEntries = [];
   const prefill = prefillIndex >= 0 ? normalizedPost[prefillIndex] : null;
+  normalizedPost.forEach((message, i) => {
+    if (i === prefillIndex) return;
+    postEntries.push(message.role === 'assistant' ? { role: 'system', content: message.content } : message);
+  });
 
-  messages.push(...normalizeMessages(pre, PRE_ROLES, '前置区'));
-  messages.push({ role: 'system', content: styleText ? system + STYLE_LABEL + styleText : system });
-  messages.push({ role: 'user', content: user });
+  push({ role: 'system', content: styleText ? system + STYLE_LABEL + styleText : system }, 'task');
+  push({ role: 'user', content: user }, 'task');
   // 后置区（不含预填充）必须在输出契约之前
-  messages.push(...postBody);
+  postEntries.forEach((message, index) => push(message, 'post', { index }));
 
   const isText = format === 'text';
-  messages.push({ role: 'system', content: isText ? TEXT_OUTPUT_CONTRACT : JSON_OUTPUT_CONTRACT });
-  if (!isText && retry) messages.push({ role: 'system', content: RETRY_REMINDER });
+  push({ role: 'system', content: isText ? TEXT_OUTPUT_CONTRACT : JSON_OUTPUT_CONTRACT }, 'contract', { format: isText ? 'text' : 'json' });
+  if (!isText && retry) push({ role: 'system', content: RETRY_REMINDER }, 'retry');
   // 预填充必须是整条请求的最后一条
-  if (prefill) messages.push(prefill);
+  if (prefill) push(prefill, 'prefill');
 
-  return messages;
+  return { messages, steps, format: isText ? 'text' : 'json' };
+}
+
+/**
+ * 只读预览计划：用与真实请求完全相同的拼装规则生成步骤清单与确定性提示。
+ * 仅供 UI 预览使用，不发起请求、不读写设置，也不改变真实任务的 format / retry。
+ *
+ * @param {{pre?: Array<{role:string,content:string}>, post?: Array<{role:string,content:string}>, format?: 'json'|'text', retry?: boolean}} params
+ * @returns {{format: 'json'|'text', retry: boolean, steps: Array<{kind:string, role:string, content:string, index?:number, format?:string}>, issues: Array<{code:string, level:string, message:string}>}}
+ */
+export function previewMessagePlan({ pre = [], post = [], format = 'json', retry = false } = {}) {
+  const plan = planMessages({
+    system: '（任务说明，运行时填入）',
+    user: '（任务内容，运行时填入）',
+    style: '',
+    pre,
+    post,
+    format: format === 'text' ? 'text' : 'json',
+    retry: retry === true,
+  });
+  const issues = [];
+  if (plan.format === 'json' && plan.steps.some(step => step.kind === 'prefill')) {
+    issues.push({
+      code: 'prefill.json',
+      level: 'warn',
+      message: '存在 assistant 预填充且当前格式为 JSON：预填充前缀会进入解析，可能失败；纯文本无此风险。',
+    });
+  }
+  return {
+    format: plan.format,
+    retry: plan.format === 'json' && retry === true,
+    steps: plan.steps,
+    issues,
+  };
 }
 const THINKING_TAGS = ['thinking', 'think', 'reasoning', 'thought', 'analysis'];
 
