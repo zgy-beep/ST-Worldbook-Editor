@@ -6,7 +6,7 @@
 ## 项目是什么
 
 SillyTavern 世界书编辑器（Worldbook Editor），以**标准前端扩展**形式运行在世界书（Lorebook）管理上。
-当前版本 `0.19.0`，宿主最低版本 `1.17.0`。
+当前版本 `0.20.0`，宿主最低版本 `1.17.0`。
 
 不是脚本库插件，不要求把代码粘进酒馆助手脚本库。通过 `manifest.json` 声明入口与生命周期钩子，
 由 SillyTavern 扩展管理器加载。
@@ -280,6 +280,15 @@ npm run test:browser
   测试：`test/jb-presets.test.mjs` 新增 2 项（共 29）、`ui-contract` 0.19.0 守卫、冒烟覆盖 token 随正文 / 开关变化与拖拽排序 / 清理；测试总数 182。
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实自定义预设 2 个）：顺序卡片与列表可见，token 显示「估算约 937 tokens（前置 807 + 后置 130，共 902 字符）」；
   关闭破限提示不附加 / 不会发送、重开恢复；拖拽换序后存储 / 列表 / 选中一致且拖拽样式清理，拖回并刷新确认持久化；验收前后设置一致，无扩展报错。
+- **破限预设与命名配置统一打包导入导出（0.20.0，2026-12-30）**：`src/jb-presets.js` 新增 `JB_BUNDLE_KIND = 'wbe-jb-bundle'`、
+  `JB_BUNDLE_SCHEMA_VERSION = 1`、`buildJbBundle(cfg)`（导出 `{ schemaVersion, kind, exportedAt, jbCustomPresets: [{name,pre,post}], jbProfiles: [{name,enabled,pre,post}] }`，不含 id / 密钥）、
+  `validateJbBundle(raw)`（校验 kind / 版本 / 数组必填，跳过损坏、内置同名、文件内重名与超限，返回 `{ ok, presets, profiles, skippedPresets, skippedProfiles, skipped }`）、
+  `mergeJbBundle(existingPresets, existingProfiles, bundle)`（复用 `mergeImportedPresets` 合并预设；命名配置同名跳过、总数不超 `JB_PROFILES_MAX`、保留损坏条目与未知字段，返回 `addedPresets` / `addedProfiles` / `firstPresetId` / `firstProfileId`）。
+  编辑器：`jbPresetUi.bundleDraft`（仅内存，`resetJbPresetUi` 清理）；`renderJbPresetPanel` 新增 `mode: 'bundle'` 预览（待导入数量 / 名称清单 / 跳过数，确认 `jbbundleconfirm` 与取消 `jbpresetcancel`，取消后焦点回到 `jbbundleimport`）；
+  `confirmJbBundleImport` 确认前重新 `mergeJbBundle` 校验再写 `CFG.jbCustomPresets` / `CFG.jbProfiles`；动作 `jbbundleimport`（file input → 校验 → 预检合并 → 无新增 toast.warning / 否则预览）与
+  `jbbundleexport`（两者都空时提示无内容，下载 `st-worldbook-editor-jb-bundle.json`）；工具栏按钮「导入打包 JSON」「导出打包 JSON」。
+  测试：`test/jb-presets.test.mjs` 新增 3 项（共 32）、`ui-contract` 0.20.0 守卫、冒烟覆盖导出字段白名单与无 id / 密钥、导入预览跳过计数、取消不改设置、确认后追加 / 同名跳过 / 清理；测试总数 186。
+  变异验证 5 项全部捕获（导出带 id、校验忽略版本、合并覆盖同名配置、确认前写入预设、确认后不写命名配置）。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

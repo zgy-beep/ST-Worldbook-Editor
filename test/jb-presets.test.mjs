@@ -5,6 +5,8 @@ import { buildMessages } from '../src/ai-prompts.js';
 import {
   BUILTIN_JB_PRESETS,
   CONFIG_SCHEMA_VERSION,
+  JB_BUNDLE_KIND,
+  JB_BUNDLE_SCHEMA_VERSION,
   JB_FAVORITES_MAX,
   JB_PROFILES_MAX,
   MAX_IMPORT_PRESETS,
@@ -13,6 +15,7 @@ import {
   PRESET_BUNDLE_KIND,
   PRESET_BUNDLE_SCHEMA_VERSION,
   buildConfigBundle,
+  buildJbBundle,
   buildPresetBundle,
   createCustomPreset,
   createJbProfile,
@@ -24,6 +27,7 @@ import {
   jbProfileMatches,
   lintJailbreakMessages,
   mergeImportedPresets,
+  mergeJbBundle,
   moveCustomPreset,
   normalizeFavoritePresetIds,
   normalizeJailbreakRoles,
@@ -38,6 +42,7 @@ import {
   updateCustomPreset,
   updateJbProfile,
   validateConfigBundle,
+  validateJbBundle,
   validateJbDraft,
   validateJbProfileDraft,
   validatePresetBundle,
@@ -676,4 +681,145 @@ test('命名配置重命名 / 删除与当前编排匹配', () => {
   assert.equal(jbProfileMatches(a, { enabled: true, pre: region(2), post }), false);
   assert.equal(jbProfileMatches(b, { enabled: false, pre: [], post: [] }), true);
   assert.equal(jbProfileMatches(null, { enabled: true, pre, post }), false);
+});
+
+test('破限打包导出：只含白名单字段，不带 id 与密钥，过滤损坏条目', () => {
+  const preset = { ...createCustomPreset({ name: '预设甲', pre: region(1), post: region(1, 'user') }), keep: 1 };
+  const profile = { ...createJbProfile({ name: '配置甲', enabled: false, pre: region(2), post: [] }), keep: 2 };
+  const cfg = {
+    apiKey: 'sk-secret-123', key: 'secret', apiurl: 'https://secret.test/v1', model: 'secret-model', temperature: 0.9,
+    jbCustomPresets: [preset, null, { id: 'custom:bad', name: '', pre: [], post: [] }],
+    jbProfiles: [profile, { id: 'profile:bad', name: '坏', pre: 'bad', post: [] }],
+  };
+  const bundle = buildJbBundle(cfg);
+  assert.equal(bundle.kind, JB_BUNDLE_KIND);
+  assert.equal(bundle.kind, 'wbe-jb-bundle');
+  assert.equal(bundle.schemaVersion, JB_BUNDLE_SCHEMA_VERSION);
+  assert.equal(bundle.schemaVersion, 1);
+  assert.ok(!Number.isNaN(Date.parse(bundle.exportedAt)));
+  assert.equal(bundle.jbCustomPresets.length, 1);
+  assert.deepEqual(Object.keys(bundle.jbCustomPresets[0]).sort(), ['name', 'post', 'pre'], '预设只含 name/pre/post');
+  assert.equal(bundle.jbCustomPresets[0].name, '预设甲');
+  assert.equal(bundle.jbProfiles.length, 1);
+  assert.deepEqual(Object.keys(bundle.jbProfiles[0]).sort(), ['enabled', 'name', 'post', 'pre'], '配置只含 name/enabled/pre/post');
+  assert.equal(bundle.jbProfiles[0].enabled, false);
+  const text = JSON.stringify(bundle);
+  for (const needle of ['sk-secret', 'secret.test', 'secret-model', 'custom:', 'profile:', '"id"', '"keep"']) {
+    assert.equal(text.includes(needle), false, '导出不得包含 ' + needle);
+  }
+  bundle.jbCustomPresets[0].pre[0].content = '被修改';
+  assert.equal(preset.pre[0].content, '第 1 条1', '导出必须是深拷贝，不得共享入参');
+  const empty = buildJbBundle();
+  assert.deepEqual(empty.jbCustomPresets, []);
+  assert.deepEqual(empty.jbProfiles, []);
+});
+
+test('破限打包校验：kind / 版本 / 数组必填，跳过坏条目、内置同名、重名与超限', () => {
+  const okPreset = { name: '可用预设', pre: region(1), post: [] };
+  const okProfile = { name: '可用配置', pre: [], post: [] };
+  for (const bad of [null, [], 'x', { kind: 'other', schemaVersion: 1, jbCustomPresets: [okPreset] },
+    { kind: JB_BUNDLE_KIND, schemaVersion: 2, jbCustomPresets: [okPreset] },
+    { kind: JB_BUNDLE_KIND, schemaVersion: 1 }]) {
+    assert.equal(validateJbBundle(bad).ok, false, '应拒绝 ' + JSON.stringify(bad));
+  }
+  assert.match(validateJbBundle({ kind: 'other', schemaVersion: 1 }).error, /kind 不匹配/);
+  assert.match(validateJbBundle({ kind: JB_BUNDLE_KIND, schemaVersion: 2 }).error, /版本不受支持/);
+  const onlyProfiles = validateJbBundle({ kind: JB_BUNDLE_KIND, schemaVersion: 1, jbProfiles: [okProfile] });
+  assert.equal(onlyProfiles.ok, true, '只含命名配置也合法');
+  assert.deepEqual(onlyProfiles.presets, []);
+  assert.equal(onlyProfiles.profiles.length, 1);
+  assert.equal(onlyProfiles.profiles[0].enabled, true, '缺省 enabled 视为开启');
+
+  const raw = {
+    kind: JB_BUNDLE_KIND, schemaVersion: 1,
+    jbCustomPresets: [
+      okPreset,
+      { name: '可用预设', pre: region(1), post: [] },
+      { name: '基础创作框架', pre: region(1), post: [] },
+      { name: '坏预设', pre: 'bad', post: [] },
+      { name: '', pre: [], post: [] },
+      null,
+    ],
+    jbProfiles: [
+      okProfile,
+      { name: '关闭配置', enabled: false, pre: [], post: [] },
+      { name: '可用配置', enabled: true, pre: [], post: [] },
+      { name: '坏配置', pre: [], post: 'bad' },
+      { name: ' ', pre: [], post: [] },
+    ],
+  };
+  const checked = validateJbBundle(raw);
+  assert.equal(checked.ok, true);
+  assert.deepEqual(checked.presets.map(item => item.name), ['可用预设']);
+  assert.equal(checked.skippedPresets, 5);
+  assert.deepEqual(checked.profiles.map(item => item.name), ['可用配置', '关闭配置']);
+  assert.equal(checked.profiles[1].enabled, false);
+  assert.equal(checked.skippedProfiles, 3);
+  assert.equal(checked.skipped, 8);
+  raw.jbCustomPresets[0].pre[0].content = '被修改';
+  assert.equal(checked.presets[0].pre[0].content, '第 1 条1', '校验结果必须是独立副本');
+  assert.equal(validateJbBundle({
+    kind: JB_BUNDLE_KIND, schemaVersion: 1,
+    jbCustomPresets: [{ name: '坏预设', pre: 'bad', post: [] }],
+  }).ok, false, '全部跳过时应报错');
+  const many = Array.from({ length: JB_PROFILES_MAX + 2 }, (_, i) => ({ name: `配置${i}`, pre: [], post: [] }));
+  const limited = validateJbBundle({ kind: JB_BUNDLE_KIND, schemaVersion: 1, jbProfiles: many });
+  assert.equal(limited.profiles.length, JB_PROFILES_MAX);
+  assert.equal(limited.skippedProfiles, 2, '超限配置计入跳过');
+});
+
+test('破限打包合并：追加不覆盖同名，保留损坏条目与未知字段，配置总数不超上限', () => {
+  const existingPreset = { ...createCustomPreset({ name: '现有预设', pre: region(1), post: [] }), keep: 1 };
+  const existingProfile = { ...createJbProfile({ name: '现有配置', enabled: false, pre: [], post: [] }), keep: 2 };
+  const corruptPreset = { id: 'custom:broken', name: '', pre: [], post: [] };
+  const corruptProfile = { id: 'profile:broken', name: '坏', pre: 'bad', post: [] };
+  const existingPresets = [existingPreset, corruptPreset];
+  const existingProfiles = [existingProfile, corruptProfile];
+  const before = JSON.stringify([existingPresets, existingProfiles]);
+  const bundle = {
+    presets: [
+      { name: '现有预设', pre: region(2), post: [] },
+      { name: '新预设', pre: region(1), post: region(1, 'user') },
+      { name: '基础创作框架', pre: region(1), post: [] },
+      { name: '新预设', pre: region(1), post: [] },
+    ],
+    profiles: [
+      { name: '现有配置', enabled: true, pre: region(1), post: [] },
+      { name: '新配置甲', enabled: false, pre: region(1), post: [] },
+      { name: '新配置乙', pre: [], post: [] },
+      { name: '坏配置', pre: 'bad', post: [] },
+    ],
+  };
+  const merged = mergeJbBundle(existingPresets, existingProfiles, bundle);
+  assert.equal(merged.ok, true);
+  assert.deepEqual(merged.addedPresets.map(item => item.name), ['新预设']);
+  assert.equal(merged.skippedPresets, 3, '同名 / 内置同名 / 文件内重名均跳过');
+  assert.match(merged.firstPresetId, /^custom:/);
+  assert.equal(merged.presets.length, 3);
+  assert.equal(merged.presets[0].id, existingPreset.id, '现有预设不被覆盖');
+  assert.equal(merged.presets[0].keep, 1);
+  assert.equal(merged.presets[0].pre[0].content, '第 1 条1');
+  assert.deepEqual(merged.presets[1], corruptPreset, '损坏条目保留原下标');
+  assert.deepEqual(merged.profiles[0], existingProfile, '现有配置不被覆盖');
+  assert.equal(merged.profiles[1].id, 'profile:broken', '损坏配置保留');
+  assert.deepEqual(merged.addedProfiles.map(item => item.name), ['新配置甲', '新配置乙']);
+  assert.equal(merged.skippedProfiles, 2);
+  assert.equal(merged.addedProfiles[0].enabled, false, '新配置保留关闭状态');
+  assert.equal(merged.addedProfiles[1].enabled, true);
+  assert.match(merged.firstProfileId, /^profile:/);
+  assert.equal(JSON.stringify([existingPresets, existingProfiles]), before, '不得修改入参');
+
+  const fullProfiles = Array.from({ length: JB_PROFILES_MAX }, (_, i) => createJbProfile({ name: `满${i}`, pre: [], post: [] }));
+  const capped = mergeJbBundle([], fullProfiles, { presets: [], profiles: [{ name: '超限', pre: [], post: [] }] });
+  assert.equal(capped.ok, true);
+  assert.equal(capped.addedProfiles.length, 0);
+  assert.equal(capped.skippedProfiles, 1, '超过上限的配置跳过');
+  assert.equal(mergeJbBundle('corrupt', [], { presets: [], profiles: [] }).ok, false);
+  assert.equal(mergeJbBundle([], 'corrupt', { presets: [], profiles: [] }).ok, false);
+  const empty = mergeJbBundle([], [], {});
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.addedPresets, []);
+  assert.deepEqual(empty.addedProfiles, []);
+  assert.equal(empty.firstPresetId, '');
+  assert.equal(empty.firstProfileId, '');
 });

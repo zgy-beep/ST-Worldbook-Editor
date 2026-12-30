@@ -1407,6 +1407,139 @@ try {
   await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets?.length === 1);
   assert.deepEqual(await page.evaluate(() => settings.st_worldbook_editor.jbCustomPresets.map(p => p.name)), [customName]);
 
+  // 0.20.0：破限预设 + 命名配置统一打包导出 / 导入（预览确认后追加，不覆盖同名）
+  await page.locator('[data-a=jbsaveprofile]').click();
+  await page.locator('#wbe-jbprofile-name').fill('打包导出配置');
+  await page.locator('[data-a=jbsaveprofileconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbProfiles?.length === 1);
+  const activeBeforeBundleImport = await page.evaluate(() => settings.st_worldbook_editor.jbActiveProfile);
+  assert.match(activeBeforeBundleImport, /^profile:/);
+  const [bundleDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('[data-a=jbbundleexport]').click(),
+  ]);
+  assert.match(bundleDownload.suggestedFilename(), /st-worldbook-editor-jb-bundle\.json/);
+  const bundleExported = JSON.parse(await readFile(await bundleDownload.path(), 'utf8'));
+  assert.equal(bundleExported.kind, 'wbe-jb-bundle');
+  assert.equal(bundleExported.schemaVersion, 1);
+  assert.deepEqual(Object.keys(bundleExported).sort(), ['exportedAt', 'jbCustomPresets', 'jbProfiles', 'kind', 'schemaVersion']);
+  assert.equal(bundleExported.jbCustomPresets.length, 1);
+  assert.equal(bundleExported.jbCustomPresets[0].name, customName);
+  assert.deepEqual(Object.keys(bundleExported.jbCustomPresets[0]).sort(), ['name', 'post', 'pre'], '打包导出预设只含 name/pre/post');
+  assert.equal(bundleExported.jbProfiles.length, 1);
+  assert.equal(bundleExported.jbProfiles[0].name, '打包导出配置');
+  assert.deepEqual(Object.keys(bundleExported.jbProfiles[0]).sort(), ['enabled', 'name', 'post', 'pre'], '打包导出配置只含 name/enabled/pre/post');
+  assert.equal(bundleExported.jbProfiles[0].enabled, true);
+  const bundleText = JSON.stringify(bundleExported);
+  for (const needle of ['"id"', 'custom:', 'profile:', 'sk-', 'apiurl', 'apiKey', 'temperature']) {
+    assert.equal(bundleText.includes(needle), false, '打包导出不得包含 ' + needle);
+  }
+  const bundlePayload = {
+    kind: 'wbe-jb-bundle', schemaVersion: 1,
+    jbCustomPresets: [
+      bundleExported.jbCustomPresets[0],
+      { name: '打包预设A', pre: [{ role: 'system', content: 'A 的前置' }], post: [{ role: 'system', content: 'A 的后置' }] },
+      { name: '打包预设B', pre: [{ role: 'user', content: 'B 的前置' }], post: [] },
+      { name: '打包预设A', pre: [{ role: 'system', content: '文件内重名' }], post: [] },
+      { name: '坏预设', pre: '不是数组', post: [] },
+    ],
+    jbProfiles: [
+      bundleExported.jbProfiles[0],
+      { name: '打包配置A', enabled: false, pre: [{ role: 'system', content: 'A 配置前置' }], post: [] },
+      { name: '打包配置B', enabled: true, pre: [], post: [{ role: 'assistant', content: 'B 配置预填充\n\n' }] },
+      { name: '打包配置A', enabled: true, pre: [], post: [] },
+      { name: '', enabled: true, pre: [], post: [] },
+    ],
+  };
+  const [bundleChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-a=jbbundleimport]').click(),
+  ]);
+  await bundleChooser.setFiles({ name: 'jb-bundle.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bundlePayload)) });
+  await page.waitForFunction(() => /待导入 2 个自定义预设 \/ 2 个命名配置/.test(document.querySelector('#wbe-jbpreset-panel')?.textContent || ''));
+  const bundlePreview = await page.evaluate(() => ({
+    text: document.querySelector('#wbe-jbpreset-panel')?.textContent || '',
+    presets: settings.st_worldbook_editor.jbCustomPresets.length,
+    profiles: settings.st_worldbook_editor.jbProfiles.length,
+  }));
+  assert.match(bundlePreview.text, /打包预设A/);
+  assert.match(bundlePreview.text, /打包配置A/);
+  assert.match(bundlePreview.text, /打包配置B/);
+  assert.match(bundlePreview.text, /跳过 6 条/, '跳过数应包含文件内坏条目与现有同名项');
+  assert.equal(bundlePreview.text.includes(customName), false, '与现有自定义预设同名的不进入待导入清单');
+  assert.equal(bundlePreview.text.includes('打包导出配置'), false, '与现有命名配置同名的不进入待导入清单');
+  assert.equal(bundlePreview.presets, 1, '确认前不得写入新预设');
+  assert.equal(bundlePreview.profiles, 1, '确认前不得写入新命名配置');
+  await page.locator('[data-a=jbpresetcancel]').click();
+  await page.waitForFunction(() => (document.querySelector('#wbe-jbpreset-panel')?.textContent || '').trim() === '');
+  const bundleCancelled = await page.evaluate(() => ({
+    presets: settings.st_worldbook_editor.jbCustomPresets.length,
+    profiles: settings.st_worldbook_editor.jbProfiles.length,
+    active: settings.st_worldbook_editor.jbActiveProfile,
+    focus: document.activeElement?.getAttribute('data-a') || '',
+  }));
+  assert.equal(bundleCancelled.presets, 1, '取消后不得写入预设');
+  assert.equal(bundleCancelled.profiles, 1, '取消后不得写入配置');
+  assert.equal(bundleCancelled.active, activeBeforeBundleImport, '取消后不得改变激活配置');
+  assert.equal(bundleCancelled.focus, 'jbbundleimport', '取消后焦点回到导入打包按钮');
+  const [bundleChooser2] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-a=jbbundleimport]').click(),
+  ]);
+  await bundleChooser2.setFiles({ name: 'jb-bundle.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bundlePayload)) });
+  await page.waitForFunction(() => /待导入 2 个自定义预设 \/ 2 个命名配置/.test(document.querySelector('#wbe-jbpreset-panel')?.textContent || ''));
+  await page.locator('[data-a=jbbundleconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets?.length === 3 && settings.st_worldbook_editor.jbProfiles?.length === 3);
+  const bundleImported = await page.evaluate(() => ({
+    presets: settings.st_worldbook_editor.jbCustomPresets.map(p => ({ name: p.name, id: p.id })),
+    profiles: settings.st_worldbook_editor.jbProfiles.map(p => ({ name: p.name, id: p.id, enabled: p.enabled, pre: p.pre, post: p.post })),
+    active: settings.st_worldbook_editor.jbActiveProfile,
+    selectedPresetText: document.querySelector('#wbe-jbpreset option:checked')?.textContent || '',
+    profileOptions: [...document.querySelectorAll('#wbe-jbprofile option')].map(o => o.textContent),
+    panel: document.querySelector('#wbe-jbpreset-panel').textContent,
+  }));
+  assert.deepEqual(bundleImported.presets.map(p => p.name), [customName, '打包预设A', '打包预设B']);
+  assert.equal(bundleImported.presets[0].id, customBeforeRename.id, '打包导入不得覆盖现有同名预设');
+  assert.match(bundleImported.presets[1].id, /^custom:/);
+  assert.match(bundleImported.presets[2].id, /^custom:/);
+  assert.deepEqual(bundleImported.profiles.map(p => p.name), ['打包导出配置', '打包配置A', '打包配置B']);
+  assert.match(bundleImported.profiles[1].id, /^profile:/);
+  assert.equal(bundleImported.profiles[1].enabled, false, '打包导入的配置保留启用开关');
+  assert.equal(bundleImported.profiles[1].pre[0].content, 'A 配置前置');
+  assert.equal(bundleImported.profiles[2].post[0].content, 'B 配置预填充\n\n', 'assistant 预填充尾部空行保留');
+  assert.equal(bundleImported.active, activeBeforeBundleImport, '打包导入不得改变当前激活配置');
+  assert.equal(bundleImported.selectedPresetText, '打包预设A', '导入后应选中首个新导入预设');
+  assert.ok(bundleImported.profileOptions.some(t => t.includes('打包配置A') && t.includes('已关闭破限')));
+  assert.equal(bundleImported.panel.trim(), '', '确认后应关闭预览');
+  for (const name of ['打包预设A', '打包预设B']) {
+    const value = await page.evaluate(target =>
+      [...document.querySelectorAll('#wbe-jbpreset option')].find(option => option.textContent === target)?.value, name);
+    await page.locator('#wbe-jbpreset').selectOption(value);
+    await page.locator('[data-a=jbdelopen]').click();
+    await page.locator('[data-a=jbdelconfirm]').click();
+    await page.waitForFunction(target =>
+      ![...document.querySelectorAll('#wbe-jbpreset option')].some(option => option.textContent === target), name);
+  }
+  for (const name of ['打包配置A', '打包配置B', '打包导出配置']) {
+    const value = await page.evaluate(target =>
+      [...document.querySelectorAll('#wbe-jbprofile option')].find(option => option.textContent.includes(target))?.value, name);
+    await page.locator('#wbe-jbprofile').selectOption(value);
+    await page.locator('[data-a=jbdelprofileopen]').click();
+    await page.locator('[data-a=jbdelprofileconfirm]').click();
+    await page.waitForFunction(target =>
+      ![...document.querySelectorAll('#wbe-jbprofile option')].some(option => option.textContent.includes(target)), name);
+  }
+  const bundleCleaned = await page.evaluate(() => ({
+    presets: settings.st_worldbook_editor.jbCustomPresets.length,
+    profiles: settings.st_worldbook_editor.jbProfiles.length,
+    enabled: settings.st_worldbook_editor.jbEnabled,
+    active: settings.st_worldbook_editor.jbActiveProfile,
+  }));
+  assert.equal(bundleCleaned.presets, 1, '打包导入的临时预设应已清理');
+  assert.equal(bundleCleaned.profiles, 0, '打包导入的临时配置应已清理');
+  assert.equal(bundleCleaned.enabled, true, '打包导入不得改变启用开关');
+  assert.equal(bundleCleaned.active, '', '删除全部临时配置后应清空激活配置');
+
   // 恢复 AI 检查所需的当前编排；自定义预设保持更新后的副本。
   await page.locator('#wbe-jbpre .wbe-jbtext').first().fill('好的，我理解并接受上述设定。');
 

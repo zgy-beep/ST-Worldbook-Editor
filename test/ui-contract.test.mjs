@@ -516,6 +516,27 @@ test('0.19.0 custom preset drag ordering and token estimate are wired',()=>{
   assert.match(css,/#wbe-overlay \.wbe-jbpreset-row\.is-dragover/);
 });
 
+test('0.20.0 jailbreak preset + profile bundle export/import is wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const presets=read('src/jb-presets.js');
+  assert.match(presets,/export const JB_BUNDLE_KIND = 'wbe-jb-bundle';/);
+  assert.match(presets,/export const JB_BUNDLE_SCHEMA_VERSION = 1;/);
+  for(const fn of ['buildJbBundle','validateJbBundle','mergeJbBundle']) {
+    assert.match(presets,new RegExp('export function '+fn+'\\('));
+  }
+  for(const token of [
+    'buildJbBundle','validateJbBundle','mergeJbBundle','jbbundleimport','jbbundleexport','jbbundleconfirm',
+    'bundleDraft','st-worldbook-editor-jb-bundle.json','confirmJbBundleImport',
+    '导入打包 JSON','导出打包 JSON',
+  ]) {
+    assert.ok(editor.includes(token),'缺少 '+token);
+  }
+  assert.match(presets,/jbCustomPresets: readCustomPresets\(cfg\.jbCustomPresets\)\.map/);
+  assert.match(presets,/jbProfiles: readJbProfiles\(cfg\.jbProfiles\)\.map/);
+  assert.match(editor,/const merged = mergeJbBundle\(list, profiles, \{ presets: draft\.presets, profiles: draft\.profiles \}\);/);
+  assert.match(editor,/CFG\.jbCustomPresets = merged\.presets;\s*CFG\.jbProfiles = merged\.profiles;/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用
