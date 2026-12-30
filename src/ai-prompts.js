@@ -95,6 +95,49 @@ function scanMessages(list, allowed) {
 }
 
 /**
+ * 按区域扫描：在 scanMessages 基础上补上后置区的预填充判定，供预览与消息卡片共用。
+ * 后置区只把**最后一条** assistant 留作预填充（末尾预填充），其余降级为 system 并标警示徽标；
+ * 返回的 entries 与入参逐项对齐，role 为**实际发送角色**（降级后的 assistant 记为 system）。
+ */
+function scanRegion(kind, list) {
+  const isPre = kind === 'pre';
+  const scan = scanMessages(list, isPre ? PRE_ROLES : POST_ROLES);
+  const entries = scan.entries.map(entry => ({ ...entry }));
+  if (!isPre) {
+    let prefillIndex = -1;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i];
+      if (!entry.dropped && entry.role === 'assistant') { prefillIndex = i; break; }
+    }
+    entries.forEach((entry, index) => {
+      if (entry.dropped || entry.role !== 'assistant') return;
+      if (index === prefillIndex) {
+        entry.status = 'prefill';
+        entry.badge = '末尾预填充';
+      } else {
+        entry.status = 'downgraded';
+        entry.role = 'system';
+        entry.badge = '将降级 system';
+      }
+    });
+  }
+  return { messages: scan.messages, entries };
+}
+
+/**
+ * 供破限消息卡片显示「实际发送状态」的只读扫描结果。
+ * 与 previewMessagePlan 使用同一 scanRegion，卡片徽标与预览徽标不会分叉。
+ *
+ * @param {'pre'|'post'} kind
+ * @param {Array<{role?:string, content?:string}>} list
+ * @returns {Array<{dropped:boolean, status?:string, configuredRole:string, role:string, content:string, badge:string, reason?:string}>}
+ */
+export function describeMessageEntries(kind, list) {
+  if (kind !== 'pre' && kind !== 'post') return [];
+  return scanRegion(kind, list).entries;
+}
+
+/**
  * 拼装酒馆助手 ordered_prompts 消息数组。
  *
  * 顺序固定为：前置消息（按用户顺序）→ 任务 system（含 style）→ 任务 user
@@ -161,7 +204,7 @@ function planMessages({
     steps.push({ kind, role: message.role, content: message.content, ...extra });
   };
 
-  const preScan = scanMessages(pre, PRE_ROLES);
+  const preScan = scanRegion('pre', pre);
   preScan.entries.forEach((entry, index) => {
     if (entry.dropped) { dropped.push({ kind: 'pre', index, ...entry }); return; }
     push({ role: entry.role, content: entry.content }, 'pre', {
@@ -174,23 +217,13 @@ function planMessages({
 
   // 分离预填充：只保留**最后一条** assistant 作 prefill，其余降级为 system 并留在原位
   // （顺序必须保持，否则用户精心排好的后置消息会被打乱）
-  const postScan = scanMessages(post, POST_ROLES);
-  let prefillIndex = -1;
-  for (let i = postScan.entries.length - 1; i >= 0; i -= 1) {
-    const entry = postScan.entries[i];
-    if (!entry.dropped && entry.role === 'assistant') { prefillIndex = i; break; }
-  }
-  const prefillEntry = prefillIndex >= 0 ? postScan.entries[prefillIndex] : null;
+  const postScan = scanRegion('post', post);
+  const prefillEntry = postScan.entries.find(entry => entry.status === 'prefill') || null;
+  const prefillIndex = prefillEntry ? postScan.entries.indexOf(prefillEntry) : -1;
   // 后置区（不含预填充）必须在输出契约之前
   postScan.entries.forEach((entry, index) => {
     if (entry.dropped) { dropped.push({ kind: 'post', index, ...entry }); return; }
-    if (index === prefillIndex) return;
-    if (entry.role === 'assistant') {
-      push({ role: 'system', content: entry.content }, 'post', {
-        index, configuredRole: 'assistant', status: 'downgraded', badge: '将降级 system',
-      });
-      return;
-    }
+    if (entry.status === 'prefill') return;
     push({ role: entry.role, content: entry.content }, 'post', {
       index, configuredRole: entry.configuredRole, status: entry.status, badge: entry.badge,
     });
