@@ -4,7 +4,18 @@
 
 本扩展不再要求把整段脚本粘贴进酒馆助手的脚本库。它通过 `manifest.json` 声明入口、样式和生命周期钩子，可由 SillyTavern 扩展管理器安装；界面与运行时资源全部随扩展本地提供，不依赖网络 CDN。
 
-当前版本：`0.21.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+当前版本：`0.22.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+
+## 0.22.0 编排预览标注 role 状态徽标与已忽略 / 超限提示
+
+- **role 状态徽标**：破限页「编排预览（只读）」每条步骤标出实际发送状态：`原样`、`模拟已接受 → user`、`末尾预填充`、
+  `将降级 system`（前置 assistant / 后置多余 assistant）、`不支持，降级 system`（后置 accepted）、`未知 → system`（非白名单 role）；
+  降级徽标使用警示色。
+- **已忽略条目**：空内容、非字符串内容与非对象条目不再静默消失，预览单独列出「已忽略（内容为空 / 类型异常 / 非对象）」
+  并注明「前置 / 后置第 N 条不会发送」，且不计入发送步骤。
+- **超限提示**：存储中的前置 / 后置超过 6 条时预览提示「超出上限 6 条；发送层不会截断，请删除多余消息」，仍完整列出全部步骤。
+- 纯函数 `scanMessages` / `planMessages` / `previewMessagePlan` 落在 `src/ai-prompts.js`（零运行时依赖），
+  预览与真实 `buildMessages` 共用同一拼装实现；编辑器 `renderJbPreview` 只消费 `steps` / `dropped` / `issues`。
 
 ## 0.21.0 编排预览可切换格式与重试状态，预填充风险即时提示
 
@@ -13,6 +24,11 @@
 - **预填充风险提示**：存在 `assistant` 预填充且格式为 JSON 时提示「预填充前缀会进入解析，可能失败；纯文本无此风险」，切到纯文本后提示消失。
 - **不改变真实请求**：`S.jbFormat` / `S.jbPreviewRetry` 仅存内存，不写入设置，也不改变真实 AI 请求的 `format` 与 `retry`；预览中已注明。
 - 纯函数 `previewMessagePlan`（与 `buildMessages` 共用 `planMessages` 拼装实现）落在 `src/ai-prompts.js`，保持零运行时依赖。
+- **实机验收**：本机 SillyTavern 1.19.0（`http://127.0.0.1:8000`，Junction 加载，真实自定义预设 2 个 / 前置 4 条 / 后置 1 条）只读验证：
+  「任务格式：结构化 JSON / 纯文本」「预览状态：首次 / 重试（仅 JSON）」按钮可见；默认预览显示 JSON 契约正文与「首次」注记、无重试正文；
+  切到「重试」后显示重试提醒正文与「重试」注记；切到纯文本后显示正文契约、重试按钮禁用且不出现 JSON 重试正文；
+  临时添加 assistant 预填充时 JSON 模式出现「存在 assistant 预填充且当前格式为 JSON」警告，切纯文本后警告消失；
+  设置中未写入 `jbFormat` / `jbPreviewRetry`，验收前后设置完全一致，面板关闭正常回收覆盖层，无扩展报错。
 
 ## 0.20.0 破限预设与命名配置可统一打包导入导出
 

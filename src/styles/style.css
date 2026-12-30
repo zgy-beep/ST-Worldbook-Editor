@@ -1,5 +1,5 @@
 /**
- * 世界书编辑器 v0.21.0 · 业务样式
+ * 世界书编辑器 v0.22.0 · 业务样式
  * ------------------------------------------------------------------
  * 设计基底：本地 SillyTavern NVUI Kit v2.8.0。
  * 顶部 @import 必须位于所有业务规则之前（README §2.1.1）。
@@ -344,6 +344,30 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* 编排预览步骤的 role 状态徽标与已忽略条目：文案由 ai-prompts 纯函数给出，UI 只负责上色 */
+#wbe-overlay .wbe-jbtag {
+    display: inline-block;
+    margin-right: var(--nvui-space-1);
+    padding: 0 var(--nvui-space-15);
+    border: 1px solid var(--nvui-line);
+    border-radius: var(--nvui-radius-pill);
+    background: var(--nvui-bg-2);
+    color: var(--nvui-text-2);
+    font-size: var(--nvui-fs-xs);
+    line-height: 1.6;
+    white-space: nowrap;
+}
+
+#wbe-overlay .wbe-jbtag.is-warn {
+    border-color: var(--nvui-warn-line);
+    background: var(--nvui-warn-bg);
+    color: var(--nvui-warn);
+}
+
+#wbe-overlay .wbe-jbdropped {
+    color: var(--nvui-text-3);
 }
 
 #wbe-overlay .wbe-grip:hover {

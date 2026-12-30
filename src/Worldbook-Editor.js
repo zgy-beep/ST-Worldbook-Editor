@@ -29,6 +29,7 @@ import { simulateTrigger } from './trigger-sim.js';
 import { createWorldbookApi } from './worldbook-api.js';
 import {
   BUILTIN_JB_PRESETS,
+  MAX_JB_MESSAGES,
   MAX_PRESET_NAME_CODE_POINTS,
   JB_PROFILES_MAX,
   buildConfigBundle,
@@ -3278,19 +3279,30 @@ ${GUIDE}
     if (!box.length) return;
     const pre = jbList('pre'), post = jbList('post');
     const cut = text => { const s = String(text || '').replace(/\s+/g, ' ').trim(); return s.length > 36 ? `${s.slice(0, 36)}…` : (s || '（空）'); };
-    const plan = previewMessagePlan({ pre, post, format: S.jbFormat, retry: S.jbPreviewRetry });
+    const plan = previewMessagePlan({ pre, post, format: S.jbFormat, retry: S.jbPreviewRetry, maxMessages: MAX_JB_MESSAGES });
+    const tag = (text, warn = false) => `<span class="wbe-jbtag${warn ? ' is-warn' : ''}">${esc(text)}</span>`;
     const rows = [];
-    if (!jbEnabled()) rows.push('破限编排已关闭：以下前置 / 后置消息不会附加到 AI 请求（输出格式契约与重试加固仍保留）');
+    let rowNo = 0;
+    const pushRow = (text, prefix = '') => {
+      rowNo += 1;
+      rows.push(`<div class="nvui-hint wbe-jbstep">${rowNo}. ${prefix}${esc(text)}</div>`);
+    };
+    if (!jbEnabled()) rows.push('<div class="nvui-hint">破限编排已关闭：以下前置 / 后置消息不会附加到 AI 请求（输出格式契约与重试加固仍保留）</div>');
     let preNo = 0, postNo = 0;
     for (const step of plan.steps) {
-      if (step.kind === 'pre') rows.push(`前置 ${++preNo} [${step.role}] ${cut(step.content)}`);
+      const warn = step.status === 'downgraded';
+      if (step.kind === 'pre') pushRow(`前置 ${++preNo} [${step.role}] ${cut(step.content)}`, step.badge ? tag(step.badge, warn) : '');
       else if (step.kind === 'task') {
-        if (step.role === 'system') rows.push('【任务说明 + 文风 + 内容】');
-      } else if (step.kind === 'post') rows.push(`后置 ${++postNo} [${step.role}] ${cut(step.content)}`);
-      else if (step.kind === 'contract') rows.push(`【输出格式契约（${step.format === 'text' ? '纯文本' : 'JSON'}）】${step.content}`);
-      else if (step.kind === 'retry') rows.push(`【重试提醒（JSON 重试时追加）】${step.content}`);
-      else if (step.kind === 'prefill') rows.push(`【assistant 预填充（整条请求最后一条）】${cut(step.content)}`);
+        if (step.role === 'system') pushRow('【任务说明 + 文风 + 内容】');
+      } else if (step.kind === 'post') pushRow(`后置 ${++postNo} [${step.role}] ${cut(step.content)}`, step.badge ? tag(step.badge, warn) : '');
+      else if (step.kind === 'contract') pushRow(`【输出格式契约（${step.format === 'text' ? '纯文本' : 'JSON'}）】${step.content}`);
+      else if (step.kind === 'retry') pushRow(`【重试提醒（JSON 重试时追加）】${step.content}`);
+      else if (step.kind === 'prefill') pushRow(`【assistant 预填充（整条请求最后一条）】${cut(step.content)}`, step.badge ? tag(step.badge) : '');
     }
+    const droppedRows = plan.dropped.map(entry => {
+      const label = entry.kind === 'pre' ? '前置' : '后置';
+      return `<div class="nvui-hint wbe-jbdropped">${tag(entry.badge || '已忽略', true)}${esc(`${label}第 ${entry.index + 1} 条不会发送`)}</div>`;
+    });
     const notes = [plan.format === 'json'
       ? (plan.retry
         ? '注：当前为「重试」预览，重试提醒追加在契约之后、预填充之前；纯文本任务不追加此提醒。'
@@ -3302,7 +3314,7 @@ ${GUIDE}
       ...plan.issues.map(item => `<div class="nvui-hint is-warn">⚠ ${esc(item.message)}</div>`),
       ...lint.map(item => `<div class="nvui-hint">⚠ ${esc(item.message)}</div>`),
     ];
-    box.html(rows.map((row, i) => `<div class="nvui-hint">${i + 1}. ${esc(row)}</div>`).join('')
+    box.html(rows.join('') + droppedRows.join('')
       + notes.map(note => `<div class="nvui-hint">${esc(note)}</div>`).join('')
       + issueRows.join(''));
     const est = estimateJailbreakTokens({ enabled: jbEnabled(), pre, post });
