@@ -817,6 +817,138 @@ export function mergeImportedPresets(existing, imported) {
   return { ok: true, presets: out, added, skipped, firstId: added[0]?.id || '' };
 }
 
+/* ---------------------- 破限资产打包导入导出（预设 + 命名配置） ---------------------- */
+
+export const JB_BUNDLE_KIND = 'wbe-jb-bundle';
+export const JB_BUNDLE_SCHEMA_VERSION = 1;
+
+/**
+ * 生成可迁移的破限资产包：自定义预设（name/pre/post）与命名配置（name/enabled/pre/post）。
+ * 不含本地 id、API Key、接口地址、模型、温度或世界书内容。
+ */
+export function buildJbBundle(cfg = {}) {
+  return {
+    schemaVersion: JB_BUNDLE_SCHEMA_VERSION,
+    kind: JB_BUNDLE_KIND,
+    exportedAt: new Date().toISOString(),
+    jbCustomPresets: readCustomPresets(cfg.jbCustomPresets).map(preset => ({
+      name: preset.name,
+      pre: cloneJbMessages(preset.pre),
+      post: cloneJbMessages(preset.post),
+    })),
+    jbProfiles: readJbProfiles(cfg.jbProfiles).map(profile => ({
+      name: profile.name,
+      enabled: profile.enabled,
+      pre: cloneJbMessages(profile.pre),
+      post: cloneJbMessages(profile.post),
+    })),
+  };
+}
+
+/** 校验破限资产包：跳过损坏、内置同名、文件内重名与超限条目，返回规范化副本与跳过计数。 */
+export function validateJbBundle(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '打包文件不是 JSON 对象。' };
+  }
+  if (raw.kind !== JB_BUNDLE_KIND) {
+    return { ok: false, error: '不是世界书编辑器的破限打包文件（kind 不匹配）。' };
+  }
+  if (raw.schemaVersion !== JB_BUNDLE_SCHEMA_VERSION) {
+    return { ok: false, error: `打包文件版本不受支持：${raw.schemaVersion}` };
+  }
+  if (!Array.isArray(raw.jbCustomPresets) && !Array.isArray(raw.jbProfiles)) {
+    return { ok: false, error: '打包文件缺少 jbCustomPresets 或 jbProfiles 数组。' };
+  }
+  const presets = [];
+  const seenPresets = new Set();
+  let skippedPresets = 0;
+  const rawPresets = Array.isArray(raw.jbCustomPresets) ? raw.jbCustomPresets : [];
+  for (const item of rawPresets) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { skippedPresets += 1; continue; }
+    const name = validatePresetName(item.name);
+    if (!name.ok) { skippedPresets += 1; continue; }
+    const draft = validateJbDraft(item.pre, item.post);
+    if (!draft.ok) { skippedPresets += 1; continue; }
+    if (findBuiltinPresetByName(name.name) || seenPresets.has(name.name) || presets.length >= MAX_IMPORT_PRESETS) {
+      skippedPresets += 1;
+      continue;
+    }
+    seenPresets.add(name.name);
+    presets.push({ name: name.name, pre: draft.pre, post: draft.post });
+  }
+  const profiles = [];
+  const seenProfiles = new Set();
+  let skippedProfiles = 0;
+  const rawProfiles = Array.isArray(raw.jbProfiles) ? raw.jbProfiles : [];
+  for (const item of rawProfiles) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { skippedProfiles += 1; continue; }
+    const name = validateProfileName(item.name);
+    if (!name.ok) { skippedProfiles += 1; continue; }
+    const draft = validateJbProfileDraft(item.pre, item.post);
+    if (!draft.ok) { skippedProfiles += 1; continue; }
+    if (seenProfiles.has(name.name) || profiles.length >= JB_PROFILES_MAX) { skippedProfiles += 1; continue; }
+    seenProfiles.add(name.name);
+    profiles.push({ name: name.name, enabled: item.enabled !== false, pre: draft.pre, post: draft.post });
+  }
+  if (!presets.length && !profiles.length) {
+    return {
+      ok: false,
+      error: (skippedPresets + skippedProfiles)
+        ? '打包文件里没有可导入的自定义预设或命名配置（全部损坏、与内置预设同名或文件内重名）。'
+        : '打包文件里没有自定义预设或命名配置。',
+    };
+  }
+  return {
+    ok: true,
+    presets,
+    profiles,
+    skippedPresets,
+    skippedProfiles,
+    skipped: skippedPresets + skippedProfiles,
+  };
+}
+
+/**
+ * 把校验后的打包资产追加到现有数据：同名（内置 / 现有 / 新增）跳过，不覆盖；
+ * 保留现有数组里的损坏条目与未知字段；命名配置总数不超过 JB_PROFILES_MAX。
+ */
+export function mergeJbBundle(existingPresets, existingProfiles, bundle) {
+  const mergedPresets = mergeImportedPresets(existingPresets, Array.isArray(bundle?.presets) ? bundle.presets : []);
+  if (!mergedPresets.ok) return { ok: false, error: mergedPresets.error };
+  if (!Array.isArray(existingProfiles)) return { ok: false, error: '命名配置数据异常，未导入，请先修复。' };
+  const outProfiles = cloneDeep(existingProfiles);
+  const names = new Set(readJbProfiles(outProfiles).map(profile => profile.name));
+  const addedProfiles = [];
+  let skippedProfiles = 0;
+  const source = Array.isArray(bundle?.profiles) ? bundle.profiles : [];
+  for (const item of source) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { skippedProfiles += 1; continue; }
+    const name = validateProfileName(item.name);
+    if (!name.ok) { skippedProfiles += 1; continue; }
+    const draft = validateJbProfileDraft(item.pre, item.post);
+    if (!draft.ok) { skippedProfiles += 1; continue; }
+    if (names.has(name.name) || readJbProfiles(outProfiles).length >= JB_PROFILES_MAX) {
+      skippedProfiles += 1;
+      continue;
+    }
+    const profile = createJbProfile({ name: name.name, enabled: item.enabled !== false, pre: draft.pre, post: draft.post });
+    names.add(name.name);
+    outProfiles.push(profile);
+    addedProfiles.push(profile);
+  }
+  return {
+    ok: true,
+    presets: mergedPresets.presets,
+    addedPresets: mergedPresets.added,
+    skippedPresets: mergedPresets.skipped,
+    profiles: outProfiles,
+    addedProfiles,
+    skippedProfiles,
+    firstPresetId: mergedPresets.firstId,
+    firstProfileId: addedProfiles[0]?.id || '',
+  };
+}
+
 /* ---------------------- G15：配置与预设备份（不含密钥） ---------------------- */
 
 export const CONFIG_SCHEMA_VERSION = 1;

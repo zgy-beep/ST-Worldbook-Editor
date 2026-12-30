@@ -32,6 +32,7 @@ import {
   MAX_PRESET_NAME_CODE_POINTS,
   JB_PROFILES_MAX,
   buildConfigBundle,
+  buildJbBundle,
   buildPresetBundle,
   cloneJbMessages,
   createCustomPreset,
@@ -43,6 +44,7 @@ import {
   findJbProfileByName,
   jbProfileMatches,
   mergeImportedPresets,
+  mergeJbBundle,
   moveCustomPreset,
   normalizeFavoritePresetIds,
   resolveJailbreakLayers,
@@ -57,6 +59,7 @@ import {
   updateCustomPreset,
   updateJbProfile,
   validateConfigBundle,
+  validateJbBundle,
   validateJbDraft,
   validateJbProfileDraft,
   validatePresetBundle,
@@ -226,7 +229,7 @@ export function initializeEditor(runtime) {
     jbDiff: null,
   };
   // 破限预设的内联表单状态，只存在内存里，不写入设置
-  const jbPresetUi = { mode: '', name: '', error: '', targetId: '', pending: null, importDraft: null };
+  const jbPresetUi = { mode: '', name: '', error: '', targetId: '', pending: null, importDraft: null, bundleDraft: null };
   // 破限命名配置的内联表单状态，只存在内存里，不写入设置
   const jbProfileUi = { mode: '', name: '', error: '', targetId: '', pending: null };
   let root = null, panel = null, closeBtnEl = null, built = false;
@@ -2642,6 +2645,7 @@ ${GUIDE}
     jbPresetUi.targetId = '';
     jbPresetUi.pending = null;
     jbPresetUi.importDraft = null;
+    jbPresetUi.bundleDraft = null;
   }
   function invalidateJbPresetUpdate() {
     if (jbPresetUi.mode !== 'update') return;
@@ -2693,6 +2697,22 @@ ${GUIDE}
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
         <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbimportconfirm">导入</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbpresetcancel">取消</button></div>
       </div>`;
+    } else if (ui.mode === 'bundle') {
+      const draft = ui.bundleDraft;
+      const presets = Array.isArray(draft?.presets) ? draft.presets : [];
+      const profiles = Array.isArray(draft?.profiles) ? draft.profiles : [];
+      const presetNames = presets.slice(0, 8).map(preset => `「${preset.name}」`).join('、')
+        + (presets.length > 8 ? ` 等 ${presets.length} 个` : '');
+      const profileNames = profiles.slice(0, 8).map(profile => `「${profile.name}」`).join('、')
+        + (profiles.length > 8 ? ` 等 ${profiles.length} 个` : '');
+      html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="导入破限打包资产">
+        <div class="wbe-ln"><b>待导入 ${presets.length} 个自定义预设 / ${profiles.length} 个命名配置</b><span class="nvui-hint">来源：${esc(draft?.file || '')}</span></div>
+        ${presets.length ? `<p class="nvui-hint">自定义预设：${esc(presetNames)}</p>` : ''}
+        ${profiles.length ? `<p class="nvui-hint">命名配置：${esc(profileNames)}</p>` : ''}
+        <p class="nvui-hint">确认后追加到「自定义预设」与「命名配置」，不会覆盖同名项，也不会改动当前编排、启用开关或已有配置。${draft?.totalSkipped ? `已跳过 ${draft.totalSkipped} 条（同名、内置同名、超限或数据无效）。` : ''}</p>
+        ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
+        <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbbundleconfirm">导入</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbpresetcancel">取消</button></div>
+      </div>`;
     }
     host.html(html);
     if (ui.mode === 'save') $('#wbe-jbpreset-name', root).trigger('focus');
@@ -2700,6 +2720,7 @@ ${GUIDE}
     else if (ui.mode === 'delete') $('[data-a=jbdelconfirm]', root).trigger('focus');
     else if (ui.mode === 'rename') $('#wbe-jbpreset-rename', root).trigger('focus').trigger('select');
     else if (ui.mode === 'import') $('[data-a=jbimportconfirm]', root).trigger('focus');
+    else if (ui.mode === 'bundle') $('[data-a=jbbundleconfirm]', root).trigger('focus');
   }
   function openJbPresetSave() {
     jbPresetUi.mode = 'save';
@@ -2730,6 +2751,7 @@ ${GUIDE}
     if (mode === 'delete') $('[data-a=jbdelopen]', root).trigger('focus');
     else if (mode === 'rename') $('[data-a=jbrenameopen]', root).trigger('focus');
     else if (mode === 'import') $('[data-a=jbimport]', root).trigger('focus');
+    else if (mode === 'bundle') $('[data-a=jbbundleimport]', root).trigger('focus');
     else $('[data-a=jbsaveopen]', root).trigger('focus');
   }
   const JB_CUSTOM_DATA_ERROR = '自定义预设数据异常，未覆盖，请先修复。';
@@ -2879,6 +2901,44 @@ ${GUIDE}
     setJbPresetHint(selectedJbPreset());
     toast.success(`已导入 ${merged.added.length} 个自定义预设`);
     logSet.info('导入破限预设', { added: merged.added.length, skipped: draft.totalSkipped + merged.skipped });
+  }
+  function confirmJbBundleImport() {
+    const draft = jbPresetUi.bundleDraft;
+    if (!draft) return;
+    const list = customPresetArray();
+    const profiles = profileArray();
+    if (!list || !profiles) {
+      jbPresetUi.error = !list ? JB_CUSTOM_DATA_ERROR : JB_PROFILE_DATA_ERROR;
+      renderJbPresetPanel();
+      return;
+    }
+    // 预览期间数据可能被其它入口改动（如配置备份导入），确认前重新合并校验
+    const merged = mergeJbBundle(list, profiles, { presets: draft.presets, profiles: draft.profiles });
+    if (!merged.ok) {
+      jbPresetUi.error = merged.error;
+      renderJbPresetPanel();
+      return;
+    }
+    const addedTotal = merged.addedPresets.length + merged.addedProfiles.length;
+    if (!addedTotal) {
+      jbPresetUi.error = '预览中的预设与命名配置已全部存在或无效，未导入。';
+      renderJbPresetPanel();
+      return;
+    }
+    CFG.jbCustomPresets = merged.presets;
+    CFG.jbProfiles = merged.profiles;
+    saveCfg();
+    resetJbPresetUi();
+    renderJbPresetPanel();
+    refreshJbPresetSelect(merged.firstPresetId || selectedJbPreset()?.id || '');
+    setJbPresetHint(selectedJbPreset());
+    syncJbProfileUi();
+    toast.success(`已导入 ${merged.addedPresets.length} 个自定义预设、${merged.addedProfiles.length} 个命名配置`);
+    logSet.info('导入破限打包资产', {
+      presets: merged.addedPresets.length,
+      profiles: merged.addedProfiles.length,
+      skipped: (draft.totalSkipped || 0) + merged.skippedPresets + merged.skippedProfiles,
+    });
   }
   function deleteJbPreset() {
     const id = jbPresetUi.targetId;
@@ -3391,6 +3451,8 @@ ${GUIDE}
           <button type="button" id="wbe-jbmovedown" class="nvui-btn is-sm is-ghost" data-a="jbmovepreset" data-d="down" title="内置预设不可排序">${ico('fa-arrow-down')}下移</button>
           <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbimport">${ico('fa-file-import')}导入预设 JSON</button>
           <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbexport">${ico('fa-file-export')}导出预设 JSON</button>
+          <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbbundleimport" title="导入包含自定义预设与命名配置的打包 JSON（先预览再确认，追加不覆盖）">${ico('fa-file-import')}导入打包 JSON</button>
+          <button type="button" class="nvui-btn is-sm is-ghost" data-a="jbbundleexport" title="导出全部自定义预设与命名配置（不含 id 与密钥）">${ico('fa-file-export')}导出打包 JSON</button>
         </div>
         <p class="nvui-hint" id="wbe-jbhint">套用会替换两个区域的现有内容，之后仍可自由编辑。</p>
         <div id="wbe-jbpreset-panel"></div>
@@ -4057,6 +4119,65 @@ ${GUIDE}
         logSet.info('导出破限预设', { count: bundle.presets.length });
       } catch (err) {
         logSet.error('导出破限预设失败', { error: errMeta(err) });
+        toast.error('导出失败：' + (err.message || err));
+      }
+    },
+    jbbundleimport() {
+      const f = $('<input type="file" accept=".json">', D);
+      f.on('change', async () => {
+        try {
+          const file = f[0].files[0]; if (!file) return;
+          const parsed = JSON.parse(await file.text());
+          const bundle = validateJbBundle(parsed);
+          if (!bundle.ok) {
+            logSet.warn('破限打包文件校验失败', { reason: bundle.error });
+            toast.error('导入失败：' + bundle.error);
+            return;
+          }
+          const merged = mergeJbBundle(CFG.jbCustomPresets ?? [], CFG.jbProfiles ?? [], bundle);
+          if (!merged.ok) {
+            toast.error('导入失败：' + merged.error);
+            return;
+          }
+          const totalSkipped = bundle.skipped + merged.skippedPresets + merged.skippedProfiles;
+          const addedTotal = merged.addedPresets.length + merged.addedProfiles.length;
+          if (!addedTotal) {
+            toast.warning(`没有可导入的新预设或命名配置（跳过 ${totalSkipped} 条：同名、内置同名、超限或数据无效）`);
+            logSet.info('破限打包导入：无新增', { skipped: totalSkipped });
+            return;
+          }
+          jbPresetUi.mode = 'bundle';
+          jbPresetUi.name = '';
+          jbPresetUi.error = '';
+          jbPresetUi.targetId = '';
+          jbPresetUi.pending = null;
+          jbPresetUi.importDraft = null;
+          jbPresetUi.bundleDraft = {
+            file: file.name,
+            presets: merged.addedPresets.map(preset => ({ name: preset.name, pre: cloneJbMessages(preset.pre), post: cloneJbMessages(preset.post) })),
+            profiles: merged.addedProfiles.map(profile => ({ name: profile.name, enabled: profile.enabled !== false, pre: cloneJbMessages(profile.pre), post: cloneJbMessages(profile.post) })),
+            totalSkipped,
+          };
+          renderJbPresetPanel();
+          logSet.info('破限打包导入预览', { file: file.name, presets: merged.addedPresets.length, profiles: merged.addedProfiles.length, skipped: totalSkipped });
+        } catch (err) {
+          logSet.error('读取破限打包文件失败', { error: errMeta(err) });
+          toast.error('导入失败：' + (err.message || err));
+        }
+      }).trigger('click');
+    },
+    jbbundleconfirm: confirmJbBundleImport,
+    jbbundleexport() {
+      const bundle = buildJbBundle(CFG);
+      if (!bundle.jbCustomPresets.length && !bundle.jbProfiles.length) {
+        return toast.warning('还没有可导出的自定义预设或命名配置');
+      }
+      try {
+        downloadBlob(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }), 'st-worldbook-editor-jb-bundle.json');
+        toast.success(`已导出 ${bundle.jbCustomPresets.length} 个自定义预设、${bundle.jbProfiles.length} 个命名配置`);
+        logSet.info('导出破限打包资产', { presets: bundle.jbCustomPresets.length, profiles: bundle.jbProfiles.length });
+      } catch (err) {
+        logSet.error('导出破限打包资产失败', { error: errMeta(err) });
         toast.error('导出失败：' + (err.message || err));
       }
     },
