@@ -4,7 +4,7 @@
 
 本扩展不再要求把整段脚本粘贴进酒馆助手的脚本库。它通过 `manifest.json` 声明入口、样式和生命周期钩子，可由 SillyTavern 扩展管理器安装；界面与运行时资源全部随扩展本地提供，不依赖网络 CDN。
 
-当前版本：`0.12.8`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+当前版本：`0.12.9`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
 
 ## 0.12.8 破限页可以直接试跑，列表直接告诉你哪条概率不满
 
@@ -719,6 +719,24 @@ git commit -m "chore: 同步运行时代码到 release 分支"
 ```
 
 `docs/`、`test/` 与 `ui-kit/` 的测试资产不同步到 `release`；`LICENSE` 与 `ui-kit/LICENSE` 必须一并同步，不能遗失许可。
+
+### 自动化发布
+
+仓库内置发布脚本与自动推送钩子，日常无需手工执行上面的同步步骤：
+
+```bash
+npm run hooks:install   # 安装 .githooks/post-commit：提交后自动 push 当前分支
+npm run release:dry     # 预演下一个版本号（不改文件/不提交/不推送）
+npm run release         # 自动发布：修订号 +1 → 三套测试 → 提交 main → 同步 release → 打 tag → 推送
+```
+
+- 版本号规则：默认在当前版本与最新 tag 中较高者的基础上递增修订号（patch），
+  例如 `0.12.8` → `0.12.9`；可用 `--version 0.13.0` 或 `--bump minor|major` 覆盖。
+- 发布脚本同步更新 `manifest.json`、`package.json`、`README.md`、`AGENTS.md` 与 `src/styles/style.css` 的版本号，
+  并在 `release` 分支校验 allowlist 文件树与相对依赖零断链。
+- 浏览器冒烟需要 `PLAYWRIGHT_MODULE_PATH` 与 `CHROME_PATH`；缺失时脚本报错退出，
+  可显式传 `--skip-browser` 跳过。`--no-push` 只做本地提交与打标。
+- 自动推送钩子默认开启；临时关闭用 `WBE_AUTO_PUSH=0 git commit ...`。破坏性推送仍需人工确认。
 
 ---
 
