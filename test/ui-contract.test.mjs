@@ -497,6 +497,25 @@ test('0.18.0 jailbreak named profiles save/switch/rename/delete are wired',()=>{
   assert.match(editor,/CFG\.jbProfiles = jbProfiles;/);
 });
 
+test('0.19.0 custom preset drag ordering and token estimate are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const presets=read('src/jb-presets.js');
+  const css=read('src/styles/style.css');
+  for(const fn of ['reorderCustomPreset','estimateJailbreakTokens']) {
+    assert.match(presets,new RegExp('export function '+fn+'\\('));
+  }
+  for(const token of [
+    'reorderCustomPreset','estimateJailbreakTokens','wbe-jbcustom-order','wbe-jbtok',
+    'renderJbCustomOrder','reorderJbPresetById','wbe-jbpreset-row','jbDragId',
+    '估算约 ','破限已关闭：当前不附加前置 / 后置消息','dragstart','dragover','drop',
+  ]) {
+    assert.ok(editor.includes(token),'缺少 '+token);
+  }
+  assert.match(editor,/data-id="\$\{esc\(preset\.id\)\}"/);
+  assert.match(css,/#wbe-overlay \.wbe-jborder/);
+  assert.match(css,/#wbe-overlay \.wbe-jbpreset-row\.is-dragover/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

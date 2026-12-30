@@ -463,6 +463,68 @@ export function resolveJailbreakLayers({ enabled = true, pre, post, extraPost = 
   return { pre, post: mergedPost };
 }
 
+/* ---------------------- 自定义预设拖拽排序与 token 粗估 ---------------------- */
+
+/**
+ * 把有效自定义预设移动到目标位置（toIndex 是有效列表下标）。
+ * - 只重排有效自定义预设；损坏条目留在原下标，未知字段随预设移动；
+ * - 不修改入参；目标下标越界 / 非法返回错误，原位返回 moved:false。
+ */
+export function reorderCustomPreset(presets, id, toIndex) {
+  if (!Array.isArray(presets)) return { ok: false, error: '自定义预设数据异常，未修改，请先修复。' };
+  if (!isCustomPresetId(id)) return { ok: false, error: '内置预设不可排序。' };
+  const valid = readCustomPresets(presets);
+  const from = valid.findIndex(preset => preset.id === id);
+  if (from < 0) return { ok: false, error: '要排序的自定义预设不存在或数据无效。' };
+  const target = Number(toIndex);
+  if (!Number.isInteger(target) || target < 0 || target >= valid.length) {
+    return { ok: false, error: '目标位置无效。' };
+  }
+  const next = cloneDeep(presets);
+  if (target === from) return { ok: true, moved: false, presets: next, reason: '位置没有变化' };
+  const slots = [];
+  const matched = new Set();
+  presets.forEach((item, index) => {
+    if (!item || typeof item !== 'object' || matched.has(item.id)) return;
+    if (readCustomPresets([item]).length !== 1) return;
+    matched.add(item.id);
+    slots.push(index);
+  });
+  const ordered = slots.map(index => next[index]);
+  const [movedItem] = ordered.splice(from, 1);
+  ordered.splice(target, 0, movedItem);
+  slots.forEach((slot, index) => { next[slot] = ordered[index]; });
+  return { ok: true, moved: true, presets: next };
+}
+
+/**
+ * 破限编排 token 粗估（只统计前置 / 后置消息正文，不含任务说明、文风、输出契约与重试提醒）。
+ * 公式与列表页的 tok 保持一致：CJK 约 1.3 token/字，其余约 1 token / 3.5 字符，四舍五入。
+ * 关闭破限时 tokens 为 0（实际不发送），saved 仍保留已保存内容的估算值供界面提示。
+ */
+export function estimateJailbreakTokens({ enabled = true, pre, post } = {}) {
+  const estimate = value => {
+    const text = String(value ?? '');
+    if (!text) return 0;
+    let cjk = 0;
+    let chars = 0;
+    for (const ch of text) {
+      chars += 1;
+      const cp = ch.codePointAt(0);
+      if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF)) cjk += 1;
+    }
+    return Math.round(cjk * 1.3 + (chars - cjk) / 3.5);
+  };
+  const preList = Array.isArray(pre) ? pre : [];
+  const postList = Array.isArray(post) ? post : [];
+  const preTokens = preList.reduce((sum, item) => sum + estimate(item?.content), 0);
+  const postTokens = postList.reduce((sum, item) => sum + estimate(item?.content), 0);
+  const chars = [...preList, ...postList].reduce((sum, item) => sum + [...String(item?.content ?? '')].length, 0);
+  const saved = preTokens + postTokens;
+  const on = enabled !== false;
+  return { enabled: on, tokens: on ? saved : 0, saved, pre: preTokens, post: postTokens, chars };
+}
+
 /* ---------------------- 破限多套命名配置（含启用开关） ---------------------- */
 
 export const JB_PROFILES_MAX = 20;

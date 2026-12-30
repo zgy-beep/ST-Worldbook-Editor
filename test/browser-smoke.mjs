@@ -1349,6 +1349,64 @@ try {
   await page.waitForFunction(() => (settings.st_worldbook_editor.jbProfiles || []).length === 0);
   assert.equal(await page.evaluate(() => settings.st_worldbook_editor.jbActiveProfile), '', '删除激活配置后清空 active id');
 
+  // 0.19.0：破限 token 粗估随编排 / 开关更新；自定义预设支持拖拽排序
+  const tokText = await page.locator('#wbe-jbtok').textContent();
+  assert.match(tokText, /估算约 \d+ tokens/);
+  assert.match(tokText, /前置 \d+ \+ 后置 \d+/);
+  const tokBefore = Number((tokText.match(/估算约 (\d+) tokens/) || [])[1]);
+  assert.ok(tokBefore > 0);
+  const preFirst = await page.locator('#wbe-jbpre .wbe-jbtext').first().inputValue();
+  await page.locator('#wbe-jbpre .wbe-jbtext').first().fill(preFirst + '这是一段用于验证估算变化的额外文字'.repeat(3));
+  await page.locator('#wbe-jbpre .wbe-jbtext').first().dispatchEvent('input');
+  await page.waitForFunction(n => {
+    const m = (document.querySelector('#wbe-jbtok')?.textContent || '').match(/估算约 (\d+) tokens/);
+    return m && Number(m[1]) > n;
+  }, tokBefore);
+  const tokAfter = await page.evaluate(() => Number((document.querySelector('#wbe-jbtok').textContent.match(/估算约 (\d+) tokens/) || [])[1]));
+  assert.ok(tokAfter > tokBefore, '增加正文后估算应上升');
+  await page.locator('#wbe-jbpre .wbe-jbtext').first().fill(preFirst);
+  await page.locator('#wbe-jbpre .wbe-jbtext').first().dispatchEvent('input');
+  await page.waitForFunction(n => {
+    const m = (document.querySelector('#wbe-jbtok')?.textContent || '').match(/估算约 (\d+) tokens/);
+    return m && Number(m[1]) === n;
+  }, tokBefore);
+  await page.locator('#wbe-jbenabled').uncheck();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === false);
+  const tokOff = await page.locator('#wbe-jbtok').textContent();
+  assert.match(tokOff, /破限已关闭/);
+  assert.match(tokOff, /不附加/);
+  assert.match(tokOff, /不会发送/);
+  await page.locator('#wbe-jbenabled').check();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbEnabled === true);
+
+  await page.locator('[data-a=jbsaveopen]').click();
+  await page.locator('#wbe-jbpreset-name').fill('拖拽预设 B');
+  await page.locator('[data-a=jbsaveconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets?.some(p => p.name === '拖拽预设 B'));
+  const orderBefore = await page.evaluate(() => ({
+    stored: settings.st_worldbook_editor.jbCustomPresets.map(p => p.name),
+    rows: [...document.querySelectorAll('#wbe-jbcustom-order .wbe-jbpreset-row')].map(r => r.querySelector('.wbe-jbpreset-name')?.textContent || ''),
+    selected: document.querySelector('#wbe-jbpreset').value,
+  }));
+  assert.deepEqual(orderBefore.stored, [customName, '拖拽预设 B']);
+  assert.deepEqual(orderBefore.rows, [customName, '拖拽预设 B']);
+  await page.locator('#wbe-jbcustom-order .wbe-jbpreset-row').nth(1).dragTo(page.locator('#wbe-jbcustom-order .wbe-jbpreset-row').nth(0));
+  await page.waitForFunction(name => settings.st_worldbook_editor.jbCustomPresets?.[0]?.name === name, '拖拽预设 B');
+  const orderAfter = await page.evaluate(() => ({
+    stored: settings.st_worldbook_editor.jbCustomPresets.map(p => p.name),
+    rows: [...document.querySelectorAll('#wbe-jbcustom-order .wbe-jbpreset-row')].map(r => r.querySelector('.wbe-jbpreset-name')?.textContent || ''),
+    selectedText: document.querySelector('#wbe-jbpreset option:checked')?.textContent || '',
+    dragClass: document.querySelectorAll('#wbe-jbcustom-order .dragging, #wbe-jbcustom-order .is-dragover').length,
+  }));
+  assert.deepEqual(orderAfter.stored, ['拖拽预设 B', customName]);
+  assert.deepEqual(orderAfter.rows, ['拖拽预设 B', customName], '拖拽后列表顺序同步刷新');
+  assert.equal(orderAfter.selectedText, '拖拽预设 B', '拖拽不改变当前选中的预设');
+  assert.equal(orderAfter.dragClass, 0, '拖拽结束后应清理拖拽样式');
+  await page.locator('[data-a=jbdelopen]').click();
+  await page.locator('[data-a=jbdelconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets?.length === 1);
+  assert.deepEqual(await page.evaluate(() => settings.st_worldbook_editor.jbCustomPresets.map(p => p.name)), [customName]);
+
   // 恢复 AI 检查所需的当前编排；自定义预设保持更新后的副本。
   await page.locator('#wbe-jbpre .wbe-jbtext').first().fill('好的，我理解并接受上述设定。');
 

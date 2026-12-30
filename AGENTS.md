@@ -269,6 +269,15 @@ npm run test:browser
   `pushJbUndo` 快照新增 `enabled` 与 `profileId`，`jbu` 一并恢复并刷新 UI；`refreshJbSum` 联动 `syncJbProfileUi`；配置备份导入导出同步 `jbProfiles`。
   测试：`test/jb-presets.test.mjs` 新增 2 项（共 27）并扩展配置备份断言、`ui-contract` 0.18.0 守卫、冒烟覆盖保存 A / 关闭后保存 B / 同名更新 / 切换差异预览 /
   撤销恢复开关与激活配置 / 重命名 / 删除与清理；测试总数 179。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载）：保存 A 提示一致并同步选中 / 激活；关闭破限提示不一致，保存 B 记录 `enabled: false`；
+  切换 A 差异预览含「启用开关：关闭 → 开启」且确认前不变，确认后开关 / 角标 / 激活同步；撤销恢复开关与激活配置；重命名保留 id；
+  刷新页面后配置、选中与提示恢复；删除后 `jbActiveProfile` 清空且刷新后 0 条；未调用真实模型、未改世界书与编排，验收后设置恢复原状。
+- **自定义预设拖拽排序与 token 粗估（0.19.0，2026-12-30）**：`src/jb-presets.js` 新增 `reorderCustomPreset`（按有效列表下标移动，损坏条目留在原下标、未知字段随动、不改入参）
+  与 `estimateJailbreakTokens`（与列表页 `tok` 同公式：CJK 1.3 / 其他 3.5；关闭破限 `tokens: 0` 但保留 `saved`）。
+  编辑器：`S.jbDragId` 仅内存；`renderJbCustomOrder`（`#wbe-jbcustom-order` / `.wbe-jbpreset-row`，选中行 `.on`）在 `syncJbPresetUi` 末尾刷新；
+  `reorderJbPresetById` 写回 `CFG.jbCustomPresets` 并保留选中项；事件委托 `dragstart` / `dragover` / `dragleave` / `drop` / `dragend`；
+  `renderJbPreview` 更新 `#wbe-jbtok`（开启：估算约 N tokens + 前置 / 后置拆分与字符数；关闭：提示不附加、不会发送）；样式在 `src/styles/style.css`（`.wbe-jborder` / `.wbe-jbpreset-row`）。
+  测试：`test/jb-presets.test.mjs` 新增 2 项（共 29）、`ui-contract` 0.19.0 守卫、冒烟覆盖 token 随正文 / 开关变化与拖拽排序 / 清理；测试总数 182。
 - **新建专属字段折进范围（0.12.7，2026-11-03）**：AI 页的「分组 / 位置」只在范围是「新建条目」时有意义，
   现在包在 `#wbe-ai-newmeta` 里，其余范围 `hidden`，不再白占两格。范围切换统一走 `applyAIScope(v)`
   （同步 `S.ai.scope` → 下拉框 → `#wbe-ai-newmeta` 显隐），**不要再直接写 `S.ai.scope = …` 后单独 `val()`**，

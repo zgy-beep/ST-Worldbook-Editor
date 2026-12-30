@@ -17,6 +17,7 @@ import {
   createCustomPreset,
   createJbProfile,
   deleteJbProfile,
+  estimateJailbreakTokens,
   findBuiltinPresetByName,
   findCustomPresetByName,
   findJbProfileByName,
@@ -30,6 +31,7 @@ import {
   readJbProfiles,
   renameCustomPreset,
   renameJbProfile,
+  reorderCustomPreset,
   resolveJailbreakLayers,
   sortPresetsByFavorites,
   toggleFavoritePreset,
@@ -538,6 +540,52 @@ test('moveCustomPreset 只调整有效自定义预设顺序并保留未知字段
   assert.equal(moveCustomPreset(presets, 'custom:missing', 'up').ok, false);
   assert.equal(moveCustomPreset(presets, 'custom:a', 'left').ok, false);
   assert.equal(moveCustomPreset('corrupt', 'custom:a', 'up').ok, false);
+});
+
+test('reorderCustomPreset 只重排有效自定义预设并保留损坏条目与未知字段', () => {
+  const presets = [
+    { id: 'custom:a', name: 'A', pre: region(1), post: [], keep: 1 },
+    { id: 'custom:broken', name: '坏', pre: 'bad', post: [] },
+    { id: 'custom:b', name: 'B', pre: region(1), post: [] },
+    { id: 'custom:c', name: 'C', pre: region(1), post: [] },
+  ];
+  const before = JSON.stringify(presets);
+  const moved = reorderCustomPreset(presets, 'custom:a', 2);
+  assert.equal(moved.ok, true);
+  assert.equal(moved.moved, true);
+  assert.deepEqual(moved.presets.map(p => p.id), ['custom:b', 'custom:broken', 'custom:c', 'custom:a']);
+  assert.equal(moved.presets[3].keep, 1, '未知字段随预设移动');
+  assert.equal(JSON.stringify(presets), before, '不得修改入参');
+  const back = reorderCustomPreset(moved.presets, 'custom:a', 0);
+  assert.deepEqual(back.presets.map(p => p.id), ['custom:a', 'custom:broken', 'custom:b', 'custom:c']);
+  const same = reorderCustomPreset(presets, 'custom:b', 1);
+  assert.equal(same.ok, true);
+  assert.equal(same.moved, false);
+  assert.equal(reorderCustomPreset(presets, 'builtin:basic', 0).ok, false);
+  assert.equal(reorderCustomPreset(presets, 'custom:missing', 0).ok, false);
+  assert.equal(reorderCustomPreset(presets, 'custom:a', 3).ok, false);
+  assert.equal(reorderCustomPreset(presets, 'custom:a', -1).ok, false);
+  assert.equal(reorderCustomPreset(presets, 'custom:a', 1.5).ok, false);
+  assert.equal(reorderCustomPreset('corrupt', 'custom:a', 0).ok, false);
+});
+
+test('estimateJailbreakTokens 按字符粗估并在关闭时归零', () => {
+  assert.deepEqual(estimateJailbreakTokens({ enabled: true, pre: [], post: [] }), { enabled: true, tokens: 0, saved: 0, pre: 0, post: 0, chars: 0 });
+  const ascii = estimateJailbreakTokens({ enabled: true, pre: [{ role: 'system', content: 'abcd' }], post: [] });
+  assert.equal(ascii.pre, 1, '4 个 ASCII 字符约 1 token');
+  const cjk = estimateJailbreakTokens({ enabled: true, pre: [{ role: 'system', content: '你好世界' }], post: [{ role: 'user', content: '测试' }] });
+  assert.equal(cjk.pre, 5, '4 个汉字约 5 token');
+  assert.equal(cjk.post, 3);
+  assert.equal(cjk.saved, 8);
+  assert.equal(cjk.tokens, 8);
+  assert.equal(cjk.chars, 6);
+  const off = estimateJailbreakTokens({ enabled: false, pre: [{ role: 'system', content: '你好世界' }], post: [] });
+  assert.equal(off.enabled, false);
+  assert.equal(off.tokens, 0, '关闭破限时实际不发送');
+  assert.equal(off.saved, 5, '仍保留已保存内容估算');
+  const broken = estimateJailbreakTokens({ enabled: true, pre: 'bad', post: null });
+  assert.equal(broken.tokens, 0);
+  assert.equal(estimateJailbreakTokens().tokens, 0);
 });
 
 test('resolveJailbreakLayers 关闭时丢弃前置/后置但保留重试加固', () => {
