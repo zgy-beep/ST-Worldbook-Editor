@@ -941,6 +941,18 @@ test('0.35.3 truncated JSON output escalates the token budget once',()=>{
   assert.match(editor,/if \(second\?\.truncated\) \{\s*\n\s*throw new Error\(`输出再次被/);
 });
 
+test('0.35.4 default max tokens is raised for thinking models with one-time migration',()=>{
+  const runtime=read('src/runtime.js');
+  assert.match(runtime,/maxTokens: 16384,/);
+  assert.match(runtime,/settingsVersion: 0,/);
+  assert.match(runtime,/function migrateTokenDefaults\(settings\)/);
+  assert.match(runtime,/if \(settings\.maxTokens === 4096\) settings\.maxTokens = 16384;/);
+  assert.match(runtime,/settings\.settingsVersion = 2;/);
+  assert.match(runtime,/migrateTokenDefaults\(settings\)/);
+  const editor=read('src/Worldbook-Editor.js');
+  assert.ok(editor.includes('思考型模型建议 ≥ 16384（推理也占输出预算）；不足时 JSON 任务会自动加大预算重试一次'));
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

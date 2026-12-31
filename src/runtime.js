@@ -25,7 +25,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // 最近一次「拉取模型列表」的结果，供设置页下拉选择；只保存模型名，不含接口地址 / Key
   models: [],
   temp: 0.7,
-  maxTokens: 4096,
+  // 0.35.4：思考型模型的推理也占输出预算，4096 常常不够（实机：推理耗尽 4092 tokens 后正文为空 / JSON 截断）
+  maxTokens: 16384,
   style: '',
   presets: [],
   sort: '',
@@ -51,6 +52,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   auditSaved: null,
   // 诊断日志：开启后记录 debug 级（AI 请求元信息、保存/加载细节等），默认关闭
   debug: false,
+  // 一次性默认值迁移标记：< 2 时执行 migrateTokenDefaults，完成后写 2，用户改回旧值也不会再迁移
+  settingsVersion: 0,
 });
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -244,6 +247,18 @@ function ensureLayout(settings) {
  * 每一代都只在新数组为空时补位，避免覆盖用户已经在新版里编辑过的内容；
  * 迁移完成后删除所有旧键，防止多份数据并存、后续不知道该读哪个。
  */
+/**
+ * 0.35.4：把仍等于旧默认值的 maxTokens（4096）一次性提升到 16384。
+ * 只动「从未改过」的值：手动设过其它值（含改回 4096）一律尊重（settingsVersion 标记只迁移一次）。
+ */
+function migrateTokenDefaults(settings) {
+  const version = typeof settings.settingsVersion === 'number' ? settings.settingsVersion : 0;
+  if (version >= 2) return false;
+  if (settings.maxTokens === 4096) settings.maxTokens = 16384;
+  settings.settingsVersion = 2;
+  return true;
+}
+
 function migrateJailbreakMessages(settings) {
   const readText = key => (typeof settings[key] === 'string' ? settings[key].trim() : '');
   const oldest = readText('jailbreak');
@@ -292,6 +307,7 @@ export function getSettings() {
   }
 
   if (fillDefaults(settings)) changed = true;
+  if (migrateTokenDefaults(settings)) changed = true;
   if (migrateJailbreakMessages(settings)) changed = true;
   if (ensureLayout(settings)) changed = true;
 

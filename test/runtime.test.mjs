@@ -54,6 +54,19 @@ test('破限字段迁移链：jailbreak → jbHead/jbTail → jbPre/jbPost',asyn
   assert.equal(Object.prototype.hasOwnProperty.call(a,'jbHead'),false);
 });
 
+test('0.35.4 legacy default maxTokens is lifted to the new default exactly once',async()=>{
+  const lifted=await fixture({st_worldbook_editor:{maxTokens:4096}});
+  const cfg=lifted.runtime.getSettings();
+  assert.equal(cfg.maxTokens,16384,'仍等于旧默认值 4096 应一次性提升到 16384');
+  assert.equal(cfg.settingsVersion,2,'迁移后写入版本标记');
+  cfg.maxTokens=4096;
+  assert.equal(lifted.runtime.getSettings().maxTokens,4096,'用户改回 4096 后不得再次迁移');
+  const kept=await fixture({st_worldbook_editor:{maxTokens:2048}});
+  assert.equal(kept.runtime.getSettings().maxTokens,2048,'手动设置过的其它值不动');
+  const fresh=await fixture();
+  assert.equal(fresh.runtime.getSettings().maxTokens,16384,'新用户直接使用新默认值');
+});
+
 test('custom jb presets live in business settings, survive re-read, and stay out of layout',async()=>{
   const f=await fixture();const cfg=f.runtime.getSettings();
   const preset={id:'custom:persist',name:'保留预设',pre:[{role:'system',content:'前置'}],post:[{role:'system',content:'后置'}]};

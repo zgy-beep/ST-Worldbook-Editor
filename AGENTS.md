@@ -382,6 +382,12 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **最大输出 tokens 默认值提升并一次性迁移（0.35.4，2026-12-31）**：`DEFAULT_SETTINGS.maxTokens` 4096 → 16384；
+  新增 `settingsVersion: 0` 与 `migrateTokenDefaults`（`src/runtime.js`，在 `getSettings` 迁移链中调用）：
+  版本 < 2 时把仍等于 4096 的值提升到 16384 并写 `settingsVersion = 2`，只迁移一次（用户改回 4096 不再被改）；设置页字段下方加建议提示。
+  测试：`runtime` 0.35.4 迁移用例（4096 提升 / 改回不再迁移 / 其它值不动 / 新用户直接新默认）、`ui-contract` 0.35.4 守卫（默认值、标记、迁移函数、提示文案）、
+  冒烟截断场景预算期望更新为 [16384, 65536]；测试总数 211。
+  变异验证 4 项全部捕获（不提升旧默认、无版本标记、新默认回退、提示移除）。
 - **JSON 截断自动加大输出预算（0.35.3，2026-12-31）**：实机复现冲突审查返回内容但 JSON 在 max_tokens 4096 处截断（finish_reason: length），3 次重试全部截断；
   `ask()` 对 JSON 任务在 `finish === 'length' || 'max_tokens'` 时立即失败并标记 `err.truncated`（不再走无效的解析重试）；
   `askJSON` 捕获 truncated 后自动以 `min(CFG.maxTokens * 4, 65536)` 重试一次（`ask` 新增 `maxTokens` 覆盖参数，作用于 `custom_api.max_tokens`），二次截断给出「调大最大输出 tokens / 缩小审查范围」指引。

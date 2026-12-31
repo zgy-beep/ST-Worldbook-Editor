@@ -3060,7 +3060,7 @@ try {
   await page.locator('[data-a=aiconflict]').click();
   await page.waitForFunction(() => /输出再次被「最大输出 tokens」截断/.test(document.querySelector('#wbe-cf-status')?.textContent || ''));
   const truncCalls = await page.evaluate((n) => calls.slice(n).map(c => c.custom_api?.max_tokens), callsBefore);
-  assert.deepEqual(truncCalls, [4096, 16384], '截断后应自动以 4 倍预算重试一次');
+  assert.deepEqual(truncCalls, [16384, 65536], '截断后应自动以 4 倍预算重试一次');
   assert.match(await page.evaluate(() => document.querySelector('#wbe-cf-status')?.textContent || ''), /调大「最大输出 tokens」/);
 
   assert.deepEqual(errors,[]);
