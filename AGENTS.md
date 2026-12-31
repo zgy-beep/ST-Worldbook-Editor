@@ -382,6 +382,13 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **自定义 API 状态提示与上游错误分类提示（0.35.0，2026-12-31）**：设置页 `c.mode === 'st'` 时模式按钮下渲染 `#wbe-sthint`（自定义配置暂不生效）；`ask()` 自定义分支对 `/\/chat\/completions\/?$/i` 结尾的接口地址快速报错（酒馆后端会二次拼接导致 404），`setmodels` 拉取时去掉该后缀仍可拉模型；
+  `withUpstreamHint` 重构为分类提示：`UPSTREAM_UNAVAILABLE`（Service Unavailable / key pool / Bad Gateway / 50x）与 `UPSTREAM_HINTS` 三类（鉴权 40[13] / unauthorized / invalid api key；insufficient_quota / quota / 余额 / billing；模型 not found / 不存在 / invalid model），已带提示的错误不重复追加；
+  `setmodels` 与 `settest` 请求期间禁用按钮并显示 spinner（结束后还原按钮内容），`settest` 改走 `askOnce`（与真实任务相同的退避重试路径）。
+  测试：`ui-contract` 0.35.0 守卫（st 提示、ask 后缀拦截、setmodels 去后缀与加载态、settest askOnce 与加载态、四类上游提示与防重复追加）、
+  冒烟覆盖 st 模式提示出现 / 切回 custom 消失、地址带 \/chat\/completions 后缀仍能拉取模型、`settest` 快速报错「不需要 \/chat\/completions」、401 鉴权错误提示；测试总数 207。
+  变异验证 10 项全部捕获（st 提示不显示、ask 不拦截后缀、setmodels 不去后缀、拉取无加载态、settest 不走 askOnce、鉴权 / 配额 / 模型提示去掉、不防重复追加；另 1 项冒烟验证 setmodels 不去后缀时场景失败）。
+  **测试坑**：守卫断言源码里的 `/\/chat\/completions\/?$/i` 字面量时，正则转义容易写错（`\/\/chat` 匹配的是 `//chat`），改用 `includes` 字符串断言；`withUpstreamHint` 的提示文本在函数外的 `UPSTREAM_HINTS` 常量里，守卫要按 `const UPSTREAM_UNAVAILABLE` 起始块截取。
 - **模型列表持久化与上游不可用提示（0.34.0，2026-12-31）**：`DEFAULT_SETTINGS` 新增 `models: []`（`src/runtime.js`），编辑器初始化时只保留非空字符串、去重排序并限制 500 条；
   设置页模型输入框保留 datalist（数据源改为 `CFG.models`），有已拉取模型时额外渲染可见下拉 `select[name=s_modelpick]`（`aria-label="已拉取的模型"`，首项占位）；
   `cfgSync` 处理 `s_modelpick` 回填 `[name=s_model]` 并保存，手填 `s_model` 时同步下拉选中态。

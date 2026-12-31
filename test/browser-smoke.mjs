@@ -138,7 +138,7 @@ input[type="checkbox"] {
 <div id="extensionsMenu"><button id="extensionsMenuButton">扩展菜单</button></div>
 <script src="/jquery.js"></script><script>
 window.saved = 0; window.calls = []; window.notices = []; window.listeners = new Map();
-window.invalidOnce = true; window.replyKind = 'batch'; window.failCall = 0; window.refuseOnce = 0; window.serverErrorOnce = 0;
+window.invalidOnce = true; window.replyKind = 'batch'; window.failCall = 0; window.refuseOnce = 0; window.serverErrorOnce = 0; window.authErrorOnce = 0;
 window.aiDelayMs = 0; window.bookDelay = {};
 window.settings = { unrelated: { keep: true } };
 window.toastr = Object.fromEntries(['info','error','warning','success'].map(k => [k, m => notices.push([k,m])]));
@@ -180,6 +180,7 @@ window.TavernHelper = {
     if (window.aiDelayMs > 0) await new Promise(r => setTimeout(r, window.aiDelayMs));
     if (failCall && calls.length === failCall) throw new Error('mock chunk failure');
     if (window.serverErrorOnce > 0) { window.serverErrorOnce -= 1; throw new Error('Service Unavailable'); }
+    if (window.authErrorOnce > 0) { window.authErrorOnce -= 1; throw new Error('401 Unauthorized: invalid api key'); }
     if (window.refuseOnce > 0) { window.refuseOnce -= 1; return '抱歉，我不能协助处理这个请求。'; }
     if (invalidOnce) {invalidOnce=false;return '这里是格式错误的说明文字';}
     if (replyKind==='keys') return JSON.stringify({keys:['海港','船舶']});
@@ -2998,6 +2999,32 @@ try {
   assert.match(upstreamMsg, /Service Unavailable/);
   assert.match(upstreamMsg, /不是本扩展配置问题/);
   await page.evaluate(() => { window.serverErrorOnce = 0; });
+
+  // 0.35.0：st 模式提示自定义配置不生效；接口地址误带 /chat/completions 时拉取仍可用、生成快速报错；鉴权错误给可操作提示
+  await page.locator('[data-a=smode][data-v=st]').click();
+  await page.waitForFunction(() => !!document.querySelector('#wbe-sthint'));
+  assert.match(await page.evaluate(() => document.querySelector('#wbe-sthint')?.textContent || ''), /暂不生效/);
+  await page.locator('[data-a=smode][data-v=custom]').click();
+  await page.waitForFunction(() => !document.querySelector('#wbe-sthint'));
+  await page.waitForFunction(() => !!document.querySelector('[name=s_apiurl]'));
+  await page.route(origin + '/mock/v1/models', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ data: [{ id: 'suffix-model' }] }),
+  }));
+  await page.locator('[name=s_apiurl]').fill(origin + '/mock/v1/chat/completions');
+  await page.locator('[name=s_apiurl]').press('Tab');
+  await page.locator('[data-a=setmodels]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('[name=s_modelpick] option')].map(o => o.value).includes('suffix-model'));
+  await page.locator('[data-a=settest]').click();
+  await page.waitForFunction(() => /不需要 \/chat\/completions/.test(document.querySelector('#wbe-setmsg')?.textContent || ''));
+  assert.match(await page.evaluate(() => document.querySelector('#wbe-setmsg')?.textContent || ''), /自动拼接/);
+  await page.locator('[name=s_apiurl]').fill(origin + '/mock/v1');
+  await page.locator('[name=s_apiurl]').press('Tab');
+  await page.evaluate(() => { window.authErrorOnce = 1; });
+  await page.locator('[data-a=settest]').click();
+  await page.waitForFunction(() => /鉴权失败/.test(document.querySelector('#wbe-setmsg')?.textContent || ''));
+  assert.match(await page.evaluate(() => document.querySelector('#wbe-setmsg')?.textContent || ''), /401 Unauthorized/);
+  await page.evaluate(() => { window.authErrorOnce = 0; });
 
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');

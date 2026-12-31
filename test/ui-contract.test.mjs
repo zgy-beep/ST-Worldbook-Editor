@@ -887,6 +887,35 @@ test('0.34.0 fetched models persist and stay visible as a selectable list',()=>{
   assert.match(ask,/throw withUpstreamHint\(err\);/);
 });
 
+test('0.35.0 custom API fields communicate state and upstream errors get actionable hints',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  // st 模式提示：自定义配置暂不生效
+  assert.ok(editor.includes("${c.mode === 'st' ? '<p class=\"nvui-hint\" id=\"wbe-sthint\">当前使用酒馆当前连接的 API，下方「接口地址 / API Key / 模型」等自定义配置暂不生效</p>' : ''}"));
+  // ask 自定义分支：误带 /chat/completions 后缀快速报错
+  assert.ok(editor.includes("if (/\\/chat\\/completions\\/?$/i.test(CFG.apiurl.trim())) throw new Error('接口地址末尾不需要 /chat/completions"));
+  // setmodels：拉取时容忍并去掉 /chat/completions 后缀
+  const setmodels=editor.match(/async setmodels\(el\) \{[\s\S]*?\n    \},/)?.[0] || '';
+  assert.ok(setmodels.includes(".replace(/\\/chat\\/completions\\/?$/i, '')"));
+  // 拉取 / 测试按钮的加载状态
+  assert.match(setmodels,/拉取中…/);
+  assert.match(setmodels,/btn\.prop\('disabled', false\)\.html\(oldBtn\)/);
+  const settest=editor.match(/async settest\(el\) \{[\s\S]*?\n    \},/)?.[0] || '';
+  assert.match(settest,/await askOnce\('你是测试助手。', '只回复：OK'\)/);
+  assert.match(settest,/测试中…/);
+  assert.match(settest,/btn\.prop\('disabled', false\)\.html\(oldBtn\)/);
+  // 上游错误分类提示：不可用 / 鉴权 / 配额 / 模型不存在，且不重复追加
+  const hintBlock=editor.match(/const UPSTREAM_UNAVAILABLE[\s\S]*?\n  \}/)?.[0] || '';
+  const hint=hintBlock.match(/function withUpstreamHint\(err\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(hint,/UPSTREAM_UNAVAILABLE\.test\(msg\)/);
+  assert.match(hint,/UPSTREAM_HINTS\.find\(item => item\.re\.test\(msg\)\)/);
+  for(const line of [
+    "{ re: /\\b40[13]\\b|unauthorized|forbidden|invalid[ _-]?(api[ _-]?)?key|api[ _-]?key/i, hint: '（鉴权失败：请检查「设置」里的 API Key 是否正确、是否有该模型 / 接口的权限）' },",
+    "{ re: /insufficient_quota|\\bquota\\b|余额|balance|billing/i, hint: '（配额 / 余额不足：请检查中转站的额度或账单）' },",
+    "{ re: /model.{0,40}(not found|不存在|not available)|invalid model|does not exist/i, hint: '（模型不存在或不可用：请在「设置」里换成已拉取列表中的模型名后重试）' },",
+  ]) assert.ok(hintBlock.includes(line),'缺少上游错误分类：'+line.slice(0,60));
+  assert.ok(hintBlock.includes('/不是本扩展配置问题|请检查「设置」里的 API Key|请检查中转站的额度|换成已拉取列表中的模型名/'));
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

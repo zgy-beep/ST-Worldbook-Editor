@@ -731,12 +731,24 @@ ${GUIDE}
    * 这里对**同一请求**最多再试两次（1.2s / 2.4s 退避），不消耗拒答 / 格式重试的轮次。
    */
   const TRANSIENT_ERROR = /\b(429|5\d\d)\b|Service Unavailable|Bad Gateway|Gateway Time-?out|rate limit|timed out|timeout|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|network error/i;
-  /** 上游不可用类错误：给用户可操作的排查提示，而不是只看到一句 Service Unavailable。 */
+  /**
+   * 上游错误分类提示：给用户可操作的排查方向，而不是只看到一句 Service Unavailable。
+   * 只追加提示、不改错误类型；已带提示的错误不重复追加。
+   */
   const UPSTREAM_UNAVAILABLE = /Service Unavailable|key pool|temporarily unavailable|Bad Gateway|Gateway Time-?out|\b50[234]\b/i;
+  const UPSTREAM_HINTS = [
+    { re: /\b40[13]\b|unauthorized|forbidden|invalid[ _-]?(api[ _-]?)?key|api[ _-]?key/i, hint: '（鉴权失败：请检查「设置」里的 API Key 是否正确、是否有该模型 / 接口的权限）' },
+    { re: /insufficient_quota|\bquota\b|余额|balance|billing/i, hint: '（配额 / 余额不足：请检查中转站的额度或账单）' },
+    { re: /model.{0,40}(not found|不存在|not available)|invalid model|does not exist/i, hint: '（模型不存在或不可用：请在「设置」里换成已拉取列表中的模型名后重试）' },
+  ];
   function withUpstreamHint(err) {
     const msg = String(err?.message || err || '');
-    if (!UPSTREAM_UNAVAILABLE.test(msg) || /上游接口暂时不可用/.test(msg)) return err;
-    const wrapped = new Error(`${msg}（上游接口暂时不可用，不是本扩展配置问题：请检查中转站 / 模型是否可用或额度，或在「设置」里换模型 / 接口后重试）`);
+    if (/不是本扩展配置问题|请检查「设置」里的 API Key|请检查中转站的额度|换成已拉取列表中的模型名/.test(msg)) return err;
+    const hint = UPSTREAM_UNAVAILABLE.test(msg)
+      ? '（上游接口暂时不可用，不是本扩展配置问题：请检查中转站 / 模型是否可用或额度，或在「设置」里换模型 / 接口后重试）'
+      : UPSTREAM_HINTS.find(item => item.re.test(msg))?.hint || '';
+    if (!hint) return err;
+    const wrapped = new Error(msg + hint);
     if (err && typeof err === 'object') {
       if (err.refused) wrapped.refused = true;
       if (err.timeout) wrapped.timeout = true;
@@ -909,6 +921,8 @@ ${GUIDE}
     const cfg = { ordered_prompts: messages, should_stream: false };
     if (CFG.mode === 'custom') {
       if (!CFG.apiurl || !CFG.model) throw new Error('请先在「设置」里填写接口地址和模型');
+      // 酒馆后端会自动拼接 /chat/completions；地址里再带一遍会 404，这里快速报错并给出改法
+      if (/\/chat\/completions\/?$/i.test(CFG.apiurl.trim())) throw new Error('接口地址末尾不需要 /chat/completions：酒馆会自动拼接，请把「接口地址」改成以根路径结尾（例如 https://api.example.com/v1）后重试');
       cfg.custom_api = { apiurl: CFG.apiurl, key: CFG.key, model: CFG.model, max_tokens: CFG.maxTokens, temperature: CFG.temp };
     }
     logAI.debug('AI 请求', {
@@ -1421,6 +1435,7 @@ ${GUIDE}
         <button type="button" class="nvui-acc-head" aria-expanded="true"><span class="nvui-acc-title">${ico('fa-plug')}接口</span><span class="nvui-acc-summary" id="wbe-modesum">${c.mode === 'custom' ? esc(c.model || '自定义 API') : '酒馆当前 API'}</span><i class="nvui-acc-chev" aria-hidden="true"></i></button>
         <div class="nvui-acc-body"><div class="nvui-acc-inner">
           <div class="wbe-bar">${modeBtn('st')}${modeBtn('custom')}</div>
+          ${c.mode === 'st' ? '<p class="nvui-hint" id="wbe-sthint">当前使用酒馆当前连接的 API，下方「接口地址 / API Key / 模型」等自定义配置暂不生效</p>' : ''}
           ${row('接口地址', `<input class="nvui-input is-path" name="s_apiurl" value="${esc(c.apiurl)}" placeholder="https://api.openai.com/v1">`)}
           ${row('API Key', `<input class="nvui-input is-path" name="s_key" type="password" autocomplete="off" value="${esc(c.key)}" placeholder="sk-…">`)}
           ${row('模型', `<input class="nvui-input is-path" name="s_model" list="wbe-models" value="${esc(c.model)}" placeholder="例如 gpt-4o-mini"><datalist id="wbe-models">${c.models.map(m => `<option value="${esc(m)}">`).join('')}</datalist>`)}
@@ -4075,12 +4090,14 @@ ${GUIDE}
       goEdit(target.uid); renderList();
     },
     async setmodels(el) {
-      const base = String(CFG.apiurl || '').trim().replace(/\/+$/, ''); if (!base) return toast.warning('先填写接口地址');
+      // 拉取时容忍地址误带 /chat/completions（生成时会快速报错），去掉后缀仍可拉模型
+      const base = String(CFG.apiurl || '').trim().replace(/\/+$/, '').replace(/\/chat\/completions\/?$/i, ''); if (!base) return toast.warning('先填写接口地址');
       if (CFG.key && base.startsWith('http://') && !base.includes('localhost') && !base.includes('127.0.0.1')) {
         if (!confirm('警告：您正通过非加密的 HTTP 协议发送 API Key，可能被局域网窃听，是否继续？')) return;
       }
       const btn = el && el.prop ? el : $('[data-a=setmodels]', root);
-      btn.prop('disabled', true);
+      const oldBtn = btn.html();
+      btn.prop('disabled', true).html('<span class="nvui-spinner" aria-hidden="true"></span> 拉取中…');
       try {
         const r = await fetch(base + '/models', { headers: CFG.key ? { Authorization: 'Bearer ' + CFG.key } : {} });
         let j = null;
@@ -4101,13 +4118,18 @@ ${GUIDE}
         logSet.warn('拉取模型列表失败', { base, error: errMeta(err) });
         toast.error(`拉取失败：${err?.message || err}（也可能是跨域限制，可手动输入模型名）`);
       } finally {
-        btn.prop('disabled', false);
+        btn.prop('disabled', false).html(oldBtn);
       }
     },
-    async settest() {
+    async settest(el) {
       const m = $('#wbe-setmsg', root).text('测试中…');
-      try { const t0 = Date.now(), r = await ask('你是测试助手。', '只回复：OK'); m.text(`成功（${Date.now() - t0}ms）：${String(r).slice(0, 40)}`); logAI.info('AI 连接测试成功', { ms: Date.now() - t0 }); }
+      const btn = el && el.prop ? el : $('[data-a=settest]', root);
+      const oldBtn = btn.html();
+      btn.prop('disabled', true).html('<span class="nvui-spinner" aria-hidden="true"></span> 测试中…');
+      // 与真实任务同路径（askOnce）：上游瞬时故障同样退避重试，测试结果才可信
+      try { const t0 = Date.now(), r = await askOnce('你是测试助手。', '只回复：OK'); m.text(`成功（${Date.now() - t0}ms）：${String(r).slice(0, 40)}`); logAI.info('AI 连接测试成功', { ms: Date.now() - t0 }); }
       catch (err) { logAI.error('AI 连接测试失败', { error: errMeta(err) }); m.text('失败：' + (err.message || err)); }
+      finally { btn.prop('disabled', false).html(oldBtn); }
     },
     tfind() { const h = findHits(); $('#wbe-tmsg', root).text(h.length ? `命中 ${h.length} 个条目：` + h.slice(0, 6).map(x => A.name(x.e)).join('、') + (h.length > 6 ? '…' : '') : '没有命中'); $('#wbe-tsum', root).text(h.length ? `命中 ${h.length} 条` : ''); },
     async treplace() {
