@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildMessages, describeMessageEntries, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from '../src/ai-prompts.js';
+import { buildMessages, describeMessageEntries, describeMessageNote, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from '../src/ai-prompts.js';
 
 const CONTRACT = '仅输出本次任务要求的有效JSON，不输出思考过程/说明/Markdown，保持原任务数组或对象结构';
 
@@ -725,4 +725,39 @@ test('describeMessageEntries 给出与预览一致的逐条发送状态徽标', 
   assert.deepEqual(plan.dropped.map(d => d.badge), [preEntries[4].badge, postEntries[4].badge]);
   assert.deepEqual(describeMessageEntries('other', pre), []);
   assert.deepEqual(describeMessageEntries('pre', null), []);
+});
+
+test('describeMessageNote 给出卡片足部短状态且与徽标同源', () => {
+  const pre = [
+    { role: 'system', content: '普通' },
+    { role: 'accepted', content: '已接受' },
+    { role: 'assistant', content: '前置 assistant' },
+    { role: 'tool', content: '未知' },
+    { role: 'system', content: '   ' },
+    { role: 'system', content: 123 },
+  ];
+  const post = [
+    { role: 'assistant', content: '前一条' },
+    { role: 'accepted', content: '后置 accepted' },
+    { role: 'user', content: '普通后置' },
+    { role: 'assistant', content: '末尾预填充' },
+  ];
+  const preNotes = describeMessageEntries('pre', pre).map(describeMessageNote);
+  assert.deepEqual(preNotes, [
+    '原样发送（system）',
+    '实际按 user 发送，自动加「（上一轮回复）」前缀',
+    '原为 assistant，降级为 system 发送',
+    '原为 tool，降级为 system 发送',
+    '不会发送：内容为空',
+    '不会发送：内容不是文本',
+  ]);
+  const postNotes = describeMessageEntries('post', post).map(describeMessageNote);
+  assert.deepEqual(postNotes, [
+    '原为 assistant，降级为 system 发送',
+    '原为 accepted，降级为 system 发送',
+    '原样发送（user）',
+    '移到请求最末，模型从这里直接续写',
+  ]);
+  assert.equal(describeMessageNote({ dropped: true, reason: 'not-object' }), '不会发送：条目不是对象');
+  assert.equal(describeMessageNote(null), '');
 });

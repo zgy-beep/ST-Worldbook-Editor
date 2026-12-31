@@ -2655,6 +2655,64 @@ try {
   await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
     && settings.st_worldbook_editor.jbPost.length === 0);
 
+  // 0.31.0：卡片足部短状态提示（长解释收拢到底部规则卡）
+  assert.ok((await page.locator('#wbe-jb').textContent()).includes('卡片状态说明'), '应展示卡片状态说明规则卡');
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 1);
+  await page.waitForFunction(() => document.querySelector('#wbe-jbpre .wbe-jbnote')?.textContent === '不会发送：内容为空');
+  const emptyNote = await page.evaluate(() => {
+    const note = document.querySelector('#wbe-jbpre .wbe-jbnote');
+    const card = document.querySelector('#wbe-jbpre .wbe-jbmsg');
+    return {
+      warn: note?.classList.contains('is-warn'),
+      title: note?.getAttribute('title'),
+      inlineHints: card ? card.querySelectorAll('.nvui-hint').length : -1,
+    };
+  });
+  assert.equal(emptyNote.warn, true, '空消息短状态应为警示色');
+  assert.equal(emptyNote.title, '这条消息不会发送');
+  assert.equal(emptyNote.inlineHints, 0, '卡片内不应再放长解释');
+  const noteInput = await page.evaluate(() => {
+    const ta = document.querySelector('#wbe-jbpre .wbe-jbtext');
+    ta.__wbeProbe = 1;
+    ta.value = '短状态内容';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    const again = document.querySelector('#wbe-jbpre .wbe-jbtext');
+    return { same: again === ta, probe: again.__wbeProbe === 1 };
+  });
+  assert.deepEqual(noteInput, { same: true, probe: true }, '输入不得重建 textarea');
+  await page.waitForFunction(() => document.querySelector('#wbe-jbpre .wbe-jbnote')?.textContent === '原样发送（system）');
+  await page.locator('#wbe-jbpre .wbe-jbrole').selectOption('accepted');
+  await page.waitForFunction(() => document.querySelector('#wbe-jbpre .wbe-jbnote')?.textContent === '实际按 user 发送，自动加「（上一轮回复）」前缀');
+  const acceptedNote = await page.evaluate(() => {
+    const note = document.querySelector('#wbe-jbpre .wbe-jbnote');
+    return { warn: note?.classList.contains('is-warn'), title: note?.getAttribute('title') };
+  });
+  assert.equal(acceptedNote.warn, false);
+  assert.equal(acceptedNote.title, '实际发送角色：user');
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.locator('#wbe-jbpost .wbe-jbrole').last().selectOption('assistant');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('第一条 assistant');
+  await page.locator('[data-a=jbadd][data-k=post]').click();
+  await page.locator('#wbe-jbpost .wbe-jbrole').last().selectOption('assistant');
+  await page.locator('#wbe-jbpost .wbe-jbtext').last().fill('最后预填充');
+  await page.waitForFunction(() => {
+    const notes = [...document.querySelectorAll('#wbe-jbpost .wbe-jbnote')].map(el => el.textContent);
+    return notes.length === 2 && notes[0] === '原为 assistant，降级为 system 发送' && notes[1] === '移到请求最末，模型从这里直接续写';
+  });
+  const postNotes = await page.evaluate(() => [...document.querySelectorAll('#wbe-jbpost .wbe-jbnote')].map(el => ({
+    warn: el.classList.contains('is-warn'), title: el.getAttribute('title'),
+  })));
+  assert.equal(postNotes[0].warn, true, '降级短状态应为警示色');
+  assert.equal(postNotes[0].title, '实际发送角色：system');
+  assert.equal(postNotes[1].warn, false);
+  assert.equal(postNotes[1].title, '实际发送角色：assistant');
+  await page.locator('[data-a=jbclear]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
+    && settings.st_worldbook_editor.jbPost.length === 0);
+
   // G12：世界书绑定可视化（fixture 提供角色卡 / 聊天绑定 API）
   const clickTab = async key => {
     const bottom = page.locator(`.nvui-bottom-nav-item[data-key="${key}"]`);

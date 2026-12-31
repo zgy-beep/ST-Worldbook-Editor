@@ -742,6 +742,32 @@ test('0.30.0 jailbreak message typing debounces summary/preview refresh while sa
   assert.match(sumBody,/^function refreshJbSum\(\) \{\s*\n\s*cancelJbSumRefresh\(\);/);
 });
 
+test('0.31.0 jailbreak message cards show foot status notes and move long hints to rule card',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const prompts=read('src/ai-prompts.js');
+  const css=read('src/styles/style.css');
+  assert.match(prompts,/export function describeMessageNote\(entry\)/);
+  const noteBody=prompts.match(/export function describeMessageNote\(entry\) \{[\s\S]*?\n\}/)?.[0] || '';
+  for(const token of ['不会发送：条目不是对象','不会发送：内容不是文本','不会发送：内容为空','（上一轮回复）','移到请求最末，模型从这里直接续写','降级为','原样发送（']) {
+    assert.ok(noteBody.includes(token),'describeMessageNote 缺少 '+token);
+  }
+  assert.match(editor,/describeMessageNote/);
+  const stateBody=editor.match(/function refreshJbCardStates\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(stateBody,/\$\(`#\$\{jbRegion\(kind\)\.host\} \.wbe-jbnote`, root\)\.each\(function \(\) \{/);
+  assert.match(stateBody,/el\.text\(describeMessageNote\(entry\)\)/);
+  const cardBody=editor.slice(editor.indexOf('function jbCard(kind, msg, index, total) {'),editor.indexOf('function jbCards(kind) {'));
+  assert.ok(cardBody.includes('wbe-jbmsg-foot'));
+  assert.ok(cardBody.includes('class="wbe-jbnote"'));
+  assert.equal(cardBody.includes('模拟已接受：把这段话'),false,'卡片内不再重复长解释');
+  assert.equal(cardBody.includes('预填充：会被移到'),false,'卡片内不再重复长解释');
+  const htmlBody=editor.slice(editor.indexOf('function jbHTML() {'),editor.indexOf('const updTok'));
+  assert.ok(htmlBody.includes('<b>卡片状态说明</b>'));
+  assert.ok(htmlBody.includes('不会成为请求首条 assistant'));
+  assert.match(css,/#wbe-overlay \.wbe-jbmsg-foot\s*\{/);
+  assert.match(css,/#wbe-overlay \.wbe-jbnote\s*\{/);
+  assert.match(css,/#wbe-overlay \.wbe-jbnote\.is-warn\s*\{/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

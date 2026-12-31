@@ -375,6 +375,23 @@
     margin-right: 0;
 }
 
+/* 卡片足部短状态（0.31.0）：与头部徽标同源，长解释集中在页面底部规则卡 */
+#wbe-overlay .wbe-jbmsg-foot {
+    display: flex;
+    align-items: center;
+    min-height: 1.4em;
+}
+
+#wbe-overlay .wbe-jbnote {
+    color: var(--nvui-text-3);
+    font-size: var(--nvui-fs-xs);
+    line-height: 1.5;
+}
+
+#wbe-overlay .wbe-jbnote.is-warn {
+    color: var(--nvui-warn);
+}
+
 /* 前置 / 后置条数摘要超限时用警示色（0.24.0） */
 #wbe-overlay .nvui-acc-summary.is-warn {
     color: var(--nvui-warn);
