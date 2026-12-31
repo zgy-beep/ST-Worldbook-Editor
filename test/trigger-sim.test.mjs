@@ -77,3 +77,61 @@ test('matchKeyword：高危回溯正则与非法正则一律不执行', () => {
   assert.equal(matchKeyword('/(\\w+\\s?)*$/i', 'a'.repeat(30)), false);
   assert.equal(matchKeyword('/(a|aa)+$/i', 'a'.repeat(30)), false);
 });
+
+// ---------- 0.38.0：概率掷骰 / 扫描深度 / 递归触发 ----------
+
+const mkItem = over => ({ uid: 9, name: '测试', type: 'selective', enabled: true, keys: ['潮汐港'], keysSec: [], secLogic: 'and_any', prob: 100, order: 100, ...over });
+
+test('0.38.0 扫描深度：只看最后 N 行', () => {
+  const text = '潮汐港的白天\n夜里的集市';
+  // depth=0：全文命中
+  assert.equal(simulateTrigger([mkItem({ uid: 1 })], text).hits.length, 1);
+  // depth=1：只看最后一行，主词在第一行不算
+  const { hits } = simulateTrigger([mkItem({ uid: 1 })], text, { scanDepth: 1 });
+  assert.equal(hits.length, 0);
+  // depth=2：两行都看
+  assert.equal(simulateTrigger([mkItem({ uid: 1 })], text, { scanDepth: 2 }).hits.length, 1);
+});
+
+test('0.38.0 条目级扫描深度覆盖全局', () => {
+  const text = '潮汐港的白天\n夜里的集市';
+  const items = [mkItem({ uid: 1, scanDepth: 2 })];
+  assert.equal(simulateTrigger(items, text, { scanDepth: 1 }).hits.length, 1, '条目级 depth=2 覆盖全局 1');
+  assert.equal(simulateTrigger([mkItem({ uid: 1, scanDepth: 'same_as_global' })], text, { scanDepth: 1 }).hits.length, 0, 'same_as_global 用全局');
+});
+
+test('0.38.0 概率掷骰：rng 可注入、roll 默认关闭保持兼容', () => {
+  const item = mkItem({ uid: 1, prob: 50 });
+  // roll 未传（默认 false）：与旧行为一致，直接命中
+  assert.equal(simulateTrigger([item], '潮汐港').hits.length, 1);
+  // roll 开启：rng=0.99 → 未通过（0.99*100 >= 50）
+  const miss = simulateTrigger([item], '潮汐港', { roll: true, rng: () => 0.99 });
+  assert.equal(miss.hits.length, 0);
+  assert.match(miss.skipped[0].reason, /掷骰未通过/);
+  // roll 开启：rng=0.2 → 通过
+  assert.equal(simulateTrigger([item], '潮汐港', { roll: true, rng: () => 0.2 }).hits.length, 1);
+  // prob=100 不掷骰
+  assert.equal(simulateTrigger([mkItem({ uid: 1, prob: 100 })], '潮汐港', { roll: true, rng: () => 0.99 }).hits.length, 1);
+});
+
+test('0.38.0 递归触发：命中条目正文并入扫描池', () => {
+  const items = [
+    mkItem({ uid: 1, keys: ['潮汐港'], content: '港口深处有一座灯塔' }),
+    mkItem({ uid: 2, keys: ['灯塔'] }),
+  ];
+  const text = '我来到了潮汐港';
+  // 不递归：灯塔条目不命中
+  assert.equal(simulateTrigger(items, text).hits.length, 1);
+  // 递归 1 轮：灯塔条目第 1 轮命中
+  const { hits } = simulateTrigger(items, text, { recursion: 1 });
+  assert.equal(hits.length, 2);
+  const second = hits.find(h => String(h.uid) === '2');
+  assert.equal(second.round, 1);
+  assert.match(second.reason, /第 1 轮递归命中/);
+  // 递归 0 轮：不命中
+  assert.equal(simulateTrigger(items, text, { recursion: 0 }).hits.length, 1);
+  // 递归上限后无新增提前结束（不会死循环）
+  const loop = [mkItem({ uid: 1, keys: ['潮汐港'], content: '潮汐港灯塔' }), mkItem({ uid: 2, keys: ['灯塔'], content: '回看潮汐港' })];
+  const many = simulateTrigger(loop, '潮汐港', { recursion: 10 });
+  assert.equal(many.hits.length, 2);
+});

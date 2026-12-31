@@ -1030,6 +1030,30 @@ test('0.37.0 audit concurrency limit and adaptive batch budget are wired',()=>{
   assert.ok(editor.includes('批量审查同时进行的 AI 请求数（1–5）'), '应有并发数说明文案');
 });
 
+test('0.38.0 trigger simulation covers dice roll, scan depth and recursion',()=>{
+  const sim=read('src/trigger-sim.js');
+  const editor=read('src/Worldbook-Editor.js');
+  assert.match(sim,/export function effectiveScanDepth\(item, globalDepth\)/);
+  assert.match(sim,/const roll = opt\.roll === true;/);
+  assert.match(sim,/const maxRounds = Math\.max\(0, Math\.min\(10, Math\.floor\(Number\(opt\.recursion\) \|\| 0\)\)\);/);
+  assert.match(sim,/触发概率 \$\{pct\}%，本次掷骰未通过/);
+  assert.match(sim,/第 \$\{round\} 轮递归命中/);
+  assert.match(sim,/function sliceDepth\(text, depth\)/);
+  // 兼容：不传 options 时行为不变（roll 默认 false）
+  assert.match(sim,/const ok = Number\.isFinite\(value\) \? value \* 100 < pct : false;/);
+  // 编辑器接线
+  assert.match(editor,/tool: \{ find: '', rep: '', re: false, probe: '', depth: 0, rec: 0,/);
+  assert.ok(editor.includes('name="t_depth" type="number" step="1" min="0" max="100"'), '应有扫描深度输入');
+  assert.ok(editor.includes('name="t_rec" type="number" step="1" min="0" max="10"'), '应有递归轮数输入');
+  const sync=editor.match(/function toolSync\(el\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(sync,/t\.depth = Math\.min\(100, Math\.max\(0, Math\.floor\(Number\(el\.value\) \|\| 0\)\)\);/);
+  assert.match(sync,/t\.rec = Math\.min\(10, Math\.max\(0, Math\.floor\(Number\(el\.value\) \|\| 0\)\)\);/);
+  assert.match(editor,/simulateTrigger\(view, t, \{ scanDepth: Number\(t\.depth\) \|\| 0, recursion: Number\(t\.rec\) \|\| 0, roll: true, rng: Math\.random \}\)/);
+  assert.match(editor,/scanDepth: A\.scanDepth\(e\), content: e\.content,/);
+  assert.ok(editor.includes('模拟「常驻 / 主关键词 + 次要逻辑 + 概率掷骰（可复现伪随机）+ 扫描深度（只看最后 N 行）+ 递归触发（命中条目正文并入扫描池）」'), '说明文案应更新');
+  assert.ok(editor.includes('向量相似度未模拟'), '保留向量相似度边界说明');
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

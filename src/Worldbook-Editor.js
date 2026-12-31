@@ -208,7 +208,7 @@ export function initializeEditor(runtime) {
     // 会话 AI 用量：只累计次数与 tokens（usage 缺失时估算），仅内存、不持久化、不含内容
     usage: { requests: 0, fail: 0, prompt: 0, completion: 0, total: 0, estimated: false },
     importDraft: null,
-    tool: { find: '', rep: '', re: false, probe: '', f: { content: true, keys: false, name: false }, aiConflicts: [], conflictSrc: null, healthStale: true, bpos: 'after_character_definition' },
+    tool: { find: '', rep: '', re: false, probe: '', depth: 0, rec: 0, f: { content: true, keys: false, name: false }, aiConflicts: [], conflictSrc: null, healthStale: true, bpos: 'after_character_definition' },
     // AI 审查（只读）与「从冲突发起修复」：与 S.ai 完全分离，不复用「修改结果为空」语义
     audit: {
       prompt: DEFAULT_AUDIT_PROMPT,
@@ -1671,8 +1671,9 @@ ${GUIDE}
         <button type="button" class="nvui-acc-head" aria-expanded="true"><span class="nvui-acc-title">${ico('fa-vial')}触发测试</span><span class="nvui-acc-summary" id="wbe-ptsum"></span><i class="nvui-acc-chev" aria-hidden="true"></i></button>
         <div class="nvui-acc-body"><div class="nvui-acc-inner">
           ${field('聊天文本', `<textarea class="nvui-input wbe-probe" name="probe" placeholder="粘贴一段聊天文本，看会触发哪些条目">${esc(t.probe)}</textarea>`)}
+          <div class="wbe-grid2">${field('扫描深度（消息数，0=全部）', `<input class="nvui-input is-number" name="t_depth" type="number" step="1" min="0" max="100" value="${esc(t.depth)}">`)}${field('递归轮数（0=不递归）', `<input class="nvui-input is-number" name="t_rec" type="number" step="1" min="0" max="10" value="${esc(t.rec)}">`)}</div>
           <div id="wbe-hits"></div>
-          <p class="nvui-hint">按「常驻 / 主关键词 + 次要逻辑」模拟，并列出命中词与未触发原因；实际概率掷骰、递归、向量相似度、扫描深度不模拟。</p>
+          <p class="nvui-hint">模拟「常驻 / 主关键词 + 次要逻辑 + 概率掷骰（可复现伪随机）+ 扫描深度（只看最后 N 行）+ 递归触发（命中条目正文并入扫描池）」，并列出命中词与未触发原因；向量相似度不模拟。</p>
         </div></div>
       </div>
       <div class="nvui-acc is-open" id="wbe-acc-health">
@@ -1693,6 +1694,8 @@ ${GUIDE}
     if (el.name === 'auditprompt' || el.name === 'auditpreset' || el.name === 'auditscope' || el.name === 'auditchar' || el.name === 'auditcustom') return auditSync(el);
     const t = S.tool, n = el.name;
     if (n === 't_find') t.find = el.value; else if (n === 't_rep') t.rep = el.value;
+    else if (n === 't_depth') { t.depth = Math.min(100, Math.max(0, Math.floor(Number(el.value) || 0))); scheduleTest(); }
+    else if (n === 't_rec') { t.rec = Math.min(10, Math.max(0, Math.floor(Number(el.value) || 0))); scheduleTest(); }
   }
   function findHits() {
     const t = S.tool; if (!t.find) return [];
@@ -2370,16 +2373,17 @@ ${GUIDE}
     if (!t) { $('#wbe-ptsum', root).text(''); $('#wbe-hits', root).html(''); return; }
     const view = S.entries.map(e => ({
       uid: e.uid, name: A.name(e), type: A.type(e), enabled: A.enabled(e),
-      keys: A.keys(e), keysSec: A.keysSec(e), secLogic: A.secLogic(e), prob: A.prob(e), order: A.order(e),
+      keys: A.keys(e), keysSec: A.keysSec(e), secLogic: A.secLogic(e), prob: A.prob(e), order: A.order(e), scanDepth: A.scanDepth(e), content: e.content,
     }));
-    const { hits, skipped } = simulateTrigger(view, t);
+    // 0.38.0：概率掷骰（可复现伪随机）+ 扫描深度 + 递归触发一起模拟
+    const { hits, skipped } = simulateTrigger(view, t, { scanDepth: Number(t.depth) || 0, recursion: Number(t.rec) || 0, roll: true, rng: Math.random });
     const tokenSum = hits.reduce((sum, hit) => { const entry = S.entries.find(item => String(item.uid) === String(hit.uid)); return sum + (entry ? tokE(entry) : 0); }, 0);
     $('#wbe-ptsum', root).text(`命中 ${hits.length} 条`);
     const row = hit => `<div class="wbe-hitrow ${(TYPE[hit.type] || [])[1] || ''}" data-a="goto" data-u="${esc(hit.uid)}" tabindex="0" role="button">
       <div class="wbe-ln"><b>${esc(hit.name)}</b> <span class="nvui-muted">#${esc(hit.order)}</span> <span class="nvui-hint">${esc(hit.reason)}</span></div>
       ${hit.matchedKeys.length ? `<div class="nvui-hint">命中主词：${esc(hit.matchedKeys.join('、'))}${hit.matchedSec.length ? `；命中次要词：${esc(hit.matchedSec.join('、'))}` : ''}</div>` : ''}
     </div>`;
-    $('#wbe-hits', root).html(`<p class="nvui-hint">命中 ${hits.length} 条，约 ${tokenSum} tokens。模拟「主关键词 + 次要逻辑」；实际概率掷骰、递归、向量相似度、扫描深度未模拟。</p>`
+    $('#wbe-hits', root).html(`<p class="nvui-hint">命中 ${hits.length} 条，约 ${tokenSum} tokens（掷骰为本机伪随机，仅示意）。向量相似度未模拟。</p>`
       + hits.map(row).join('')
       + (skipped.length ? `<details class="wbe-mt-1"><summary class="nvui-hint">${skipped.length} 条未触发（查看原因）</summary>${skipped.map(item => `<div class="nvui-hint">${esc(item.name)}：${esc(item.reason)}</div>`).join('')}</details>` : ''));
   }

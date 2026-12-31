@@ -382,6 +382,14 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **触发测试模拟概率掷骰 / 扫描深度 / 递归（0.38.0，2026-12-31）**：`simulateTrigger(items, text, options)` 新增第三参 `{ scanDepth, recursion, roll, rng }`（缺省时行为与旧版一致，`roll` 默认 false 保持兼容）；
+  `effectiveScanDepth` 条目级 `scan_depth` 覆盖全局、`sliceDepth` 只看最后 N 行（空行过滤）；`evaluateProb` prob≥100 恒中 / 0 永不触发 / 其余按注入 rng 掷骰（可复现）；
+  递归最多 10 轮：命中条目 `content` 并入扫描池逐轮重扫未命中条目，命中标 `round` 与「第 N 轮递归命中」，无新增提前结束；
+  工具页触发测试卡新增「扫描深度（0=全部）」「递归轮数（0=不递归）」输入（`S.tool.depth/rec`，toolSync 收敛 0–100 / 0–10 并 `scheduleTest` 立即重跑），runTest 传 `content` / `scanDepth` 并开掷骰；说明文案改为「概率掷骰 / 扫描深度 / 递归已模拟；向量相似度未模拟」。
+  测试：`trigger-sim.test.mjs` 新增 4 项（扫描深度 / 条目级覆盖 / 掷骰 rng 注入与默认兼容 / 递归与上限）、`ui-contract` 0.38.0 守卫、
+  冒烟新增 depth=1 只命中最后一行 / depth=0 命中两行场景；测试总数 225。
+  变异验证 5 项全部捕获（掷骰失效、深度失效、递归失效、UI 不掷骰、深度不收敛）。
+  **测试坑**：`simulateTrigger` 的兼容断言要按源码实际写法（`const ok = Number.isFinite(value) ? ...`）落正则，凭记忆写会漏。
 - **批量审查并发限流与分批预算自适应（0.37.0，2026-12-31）**：新增零依赖模块 `src/concurrency.js`（`clampConcurrency` 收敛 1–5 / `runPool` 并发池：结果按序、失败按位收集 `{ok,error}`、`shouldStop` 取消后未开始任务不再执行）；
   `CFG.aiConcurrency` 默认 2（设置页 `s_conc` 数字输入 + 收敛，cfgSync 专属分支）；审查循环改 `runPool(batches.map(...), CFG.aiConcurrency, { shouldStop: () => a.cancel || auditBook !== S.book })`，
   单批失败计 `failed` 不炸整轮（单批世界书仍上抛原始错误）；取消后完成的在途批次丢弃结果（`if (a.cancel) return { parts: [], skipped: [] }`），与原顺序版语义一致；

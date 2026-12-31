@@ -3134,6 +3134,14 @@ try {
   await page.locator('[name=s_conc]').press('Tab');
   await page.waitForFunction(() => settings.st_worldbook_editor.aiConcurrency === 2);
 
+  // 0.38.0：触发测试模拟扫描深度 / 递归 / 概率掷骰
+  await clickTab('tool');
+  await page.locator('[name=t_depth]').fill('1');
+  await page.locator('[name=probe]').fill('填充1\n填充2');
+  await page.waitForFunction(() => /命中 1 条/.test(document.querySelector('#wbe-ptsum')?.textContent || ''), null, { timeout: 5000 });
+  await page.locator('[name=t_depth]').fill('0');
+  await page.waitForFunction(() => /命中 2 条/.test(document.querySelector('#wbe-ptsum')?.textContent || ''), null, { timeout: 5000 });
+
 
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');
