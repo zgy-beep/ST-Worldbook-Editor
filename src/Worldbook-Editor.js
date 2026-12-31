@@ -1518,7 +1518,7 @@ ${GUIDE}
             <input id="wbe-apipname" class="nvui-input is-path" placeholder="配置名称" aria-label="接口配置名称">
             <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipsave">保存当前</button>
             <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipapply">应用</button>
-            <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipdel">删除</button>
+            <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipdel">删除</button>
             <button type="button" class="nvui-btn is-sm is-secondary" data-a="apiprobe">${ico('fa-heart-pulse')}检测模型可用性</button>
           </div>
           <p class="nvui-hint">接口配置保存接口地址 / API Key / 模型，可一键切换；含 Key，不进「配置备份」。检测会对前 10 个模型各发送一次 1-token 真实请求。</p>
@@ -2429,7 +2429,8 @@ ${GUIDE}
       keys: A.keys(e), keysSec: A.keysSec(e), secLogic: A.secLogic(e), prob: A.prob(e), order: A.order(e), scanDepth: A.scanDepth(e), content: e.content,
     }));
     // 0.38.0：概率掷骰（可复现伪随机）+ 扫描深度 + 递归触发一起模拟
-    const { hits, skipped } = simulateTrigger(view, t, { scanDepth: Number(t.depth) || 0, recursion: Number(t.rec) || 0, roll: true, rng: Math.random });
+    // 注意：t 是 probe 文本字符串，深度/递归必须读 S.tool（t.depth 恒为 undefined，会让模拟静默失效）
+    const { hits, skipped } = simulateTrigger(view, t, { scanDepth: Number(S.tool.depth) || 0, recursion: Number(S.tool.rec) || 0, roll: true, rng: Math.random });
     const tokenSum = hits.reduce((sum, hit) => { const entry = S.entries.find(item => String(item.uid) === String(hit.uid)); return sum + (entry ? tokE(entry) : 0); }, 0);
     $('#wbe-ptsum', root).text(`命中 ${hits.length} 条`);
     const row = hit => `<div class="wbe-hitrow ${(TYPE[hit.type] || [])[1] || ''}" data-a="goto" data-u="${esc(hit.uid)}" tabindex="0" role="button">

@@ -1048,7 +1048,7 @@ test('0.38.0 trigger simulation covers dice roll, scan depth and recursion',()=>
   const sync=editor.match(/function toolSync\(el\) \{[\s\S]*?\n  \}/)?.[0] || '';
   assert.match(sync,/t\.depth = Math\.min\(100, Math\.max\(0, Math\.floor\(Number\(el\.value\) \|\| 0\)\)\);/);
   assert.match(sync,/t\.rec = Math\.min\(10, Math\.max\(0, Math\.floor\(Number\(el\.value\) \|\| 0\)\)\);/);
-  assert.match(editor,/simulateTrigger\(view, t, \{ scanDepth: Number\(t\.depth\) \|\| 0, recursion: Number\(t\.rec\) \|\| 0, roll: true, rng: Math\.random \}\)/);
+  assert.match(editor,/simulateTrigger\(view, t, \{ scanDepth: Number\(S\.tool\.depth\) \|\| 0, recursion: Number\(S\.tool\.rec\) \|\| 0, roll: true, rng: Math\.random \}\)/);
   assert.match(editor,/scanDepth: A\.scanDepth\(e\), content: e\.content,/);
   assert.ok(editor.includes('模拟「常驻 / 主关键词 + 次要逻辑 + 概率掷骰（可复现伪随机）+ 扫描深度（只看最后 N 行）+ 递归触发（命中条目正文并入扫描池）」'), '说明文案应更新');
   assert.ok(editor.includes('向量相似度未模拟'), '保留向量相似度边界说明');
