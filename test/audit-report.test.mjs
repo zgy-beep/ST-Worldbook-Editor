@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  compareAuditReports,
   AUDIT_SAVED_MAX_BYTES,
   AUDIT_SAVED_VERSION,
   auditStaleness,
@@ -356,4 +357,30 @@ test('restoreSavedAudit 拒绝损坏或版本不匹配的留存，buildSavedAudi
     conflicts: [{ summary: 'x'.repeat(AUDIT_SAVED_MAX_BYTES + 1), type: '时间线冲突', severity: '致命', nature: '显性', sources: [] }],
   }, { book: '验收世界书', entries });
   assert.equal(buildSavedAudit(huge, {}), null, '超过上限的报告不得写入设置');
+});
+
+test('0.39.0 报告对比：新增 / 已解决 / 仍在 按摘要 + 来源指纹匹配', () => {
+  const conflict = (id, summary, uids) => ({
+    id, summary, severity: '中等', type: '状态冲突',
+    sources: uids.map(uid => ({ uid, uidValid: true, name: '条目' + uid })),
+  });
+  const report = conflicts => ({ schema: 'worldbook-audit/v1', conflicts, meta: {} });
+  const prev = report([conflict('1', '年份矛盾', [1, 2]), conflict('2', '关系不一致', [3])]);
+  const cur = report([conflict('5', '年份矛盾', [1, 2]), conflict('6', '新的地点冲突', [4])]);
+  const diff = compareAuditReports(prev, cur);
+  assert.equal(diff.added.length, 1);
+  assert.equal(diff.added[0].summary, '新的地点冲突');
+  assert.equal(diff.resolved.length, 1);
+  assert.equal(diff.resolved[0].summary, '关系不一致');
+  assert.equal(diff.keptCount, 1, '年份矛盾仍在，不计入新增');
+  // 全部解决
+  const empty = compareAuditReports(prev, report([]));
+  assert.equal(empty.added.length, 0);
+  assert.equal(empty.resolved.length, 2);
+  assert.equal(empty.keptCount, 0);
+  // 首次审查没有上一份
+  assert.equal(compareAuditReports(null, cur), null);
+  assert.equal(compareAuditReports(undefined, report([])), null);
+  // 非法输入不抛错
+  assert.doesNotThrow(() => compareAuditReports({ conflicts: 'bad' }, cur));
 });

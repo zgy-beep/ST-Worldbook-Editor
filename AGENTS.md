@@ -382,6 +382,14 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **审查报告对比与条目快照历史（0.39.0，2026-12-31）**：`compareAuditReports(prev, cur)`（audit-report.js）按「摘要 + 来源 uid 集合」匹配，产出 `{added, resolved, keptCount}`；prev 无冲突（首次审查）返回 null，UI 不显示摘要条；
+  `persistAudit` 覆盖上一份留存前先对比，diff 写入 `S.audit.diff`（仅内存）并在报告卡渲染「对比上次」折叠清单；
+  新增零依赖模块 `src/snapshots.js`（`sanitizeEntrySnapshots` 形状清洗 + 坏条目剔除、`buildEntrySnapshot` / `pushEntrySnapshot` 上限 10、`buildRollbackPatches` 空字段不写入）；
+  `CFG.entrySnapshots` 初始化清洗；`snapEntries()` 在审查修复（auditapply）与 AI 批量修改（aiapply）的 `act()` 前拍快照；
+  工具页「条目快照历史」折叠卡（`wbe-acc-snaps`）：列表 + `snapback` 回滚（内联确认 → `act` 写回，可撤销；跨书禁用）+ `snapclear` 清空（内联确认）；
+  测试：`snapshots.test.mjs` 新文件 4 项、`audit-report.test.mjs` 新增对比 1 项、`ui-contract` 0.39.0 守卫、冒烟验证真实快照（审查修复 + AI 批量修改各一份）来源 / 回滚入口 / 清空；测试总数 231。
+  变异验证 8 项全部捕获（首查误产对比、对比计数失真、空快照保留、初始化不清洗、坏快照不被剔除、快照不限上限、审查修复 / AI 应用不拍快照）。
+  **测试坑**：fixture 快照缺 `book` 字段时会被形状过滤提前剔除，测不到「空 entries 剔除」分支；`includes` 误判导致 import 漏加（测试体里已出现该符号）。
 - **触发测试模拟概率掷骰 / 扫描深度 / 递归（0.38.0，2026-12-31）**：`simulateTrigger(items, text, options)` 新增第三参 `{ scanDepth, recursion, roll, rng }`（缺省时行为与旧版一致，`roll` 默认 false 保持兼容）；
   `effectiveScanDepth` 条目级 `scan_depth` 覆盖全局、`sliceDepth` 只看最后 N 行（空行过滤）；`evaluateProb` prob≥100 恒中 / 0 永不触发 / 其余按注入 rng 掷骰（可复现）；
   递归最多 10 轮：命中条目 `content` 并入扫描池逐轮重扫未命中条目，命中标 `round` 与「第 N 轮递归命中」，无新增提前结束；

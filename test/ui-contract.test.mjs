@@ -1054,6 +1054,35 @@ test('0.38.0 trigger simulation covers dice roll, scan depth and recursion',()=>
   assert.ok(editor.includes('向量相似度未模拟'), '保留向量相似度边界说明');
 });
 
+test('0.39.0 report diff and entry snapshot history are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const report=read('src/audit-report.js');
+  const runtime=read('src/runtime.js');
+  assert.match(runtime,/entrySnapshots: \[\],/);
+  assert.match(report,/export function compareAuditReports\(prev, cur\)/);
+  assert.match(report,/return \{ added, resolved, keptCount \};/);
+  assert.match(editor,/import \{ buildEntrySnapshot, buildRollbackPatches, pushEntrySnapshot, sanitizeEntrySnapshots \} from '\.\/snapshots\.js';/);
+  assert.match(editor,/compareAuditReports,/);
+  // 报告对比：persistAudit 覆盖前对比 + 渲染摘要条
+  assert.match(editor,/const prevSaved = CFG\.auditSaved;/);
+  assert.match(editor,/S\.audit\.diff = prevSaved \? compareAuditReports\(prevSaved\.report, report\) : null;/);
+  assert.match(editor,/diff: null,/);
+  assert.ok(editor.includes('<span class="nvui-badge is-info">对比上次</span> 新增 ${a.diff.added.length} · 已解决 ${a.diff.resolved.length} · 仍在 ${a.diff.keptCount}'), '报告卡应有对比摘要');
+  assert.ok(editor.includes('<span class="nvui-badge is-success">已解决</span>'), '应渲染已解决清单');
+  // 快照：初始化清洗 + 两个写入口 + 回滚 / 清空动作
+  assert.match(editor,/CFG\.entrySnapshots = sanitizeEntrySnapshots\(CFG\.entrySnapshots\);/);
+  assert.match(editor,/function snapEntries\(book, edits, source\)/);
+  assert.match(editor,/snapEntries\(S\.book, edits, '审查修复'\);/);
+  assert.match(editor,/snapEntries\(S\.book, edits, 'AI 批量修改'\);/);
+  assert.match(editor,/data-a="snapback" data-k="\$\{esc\(snap\.id\)\}"/);
+  assert.match(editor,/confirmInline\(`回滚 \$\{patches\.length\} 个条目到 \$\{new Date\(snap\.at\).toLocaleString\(\)\} 的快照值？/);
+  assert.match(editor,/confirmInline\(`清空全部 \$\{CFG\.entrySnapshots\.length\} 份条目快照？/);
+  assert.match(editor,/data-a="snapclear"/);
+  const toolAcc=editor.match(/id="wbe-acc-snaps"[\s\S]*?wbe-acc-health/)?.[0] || '';
+  assert.ok(toolAcc.includes('wbe-snaplist') && toolAcc.includes('条目快照历史'), '工具页应有快照历史折叠卡');
+  assert.match(editor,/renderSnaps\(\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

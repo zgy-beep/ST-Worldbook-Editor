@@ -1587,9 +1587,9 @@ try {
   assert.equal(await page.locator('[name=instr]').inputValue(),'润色港口描述');
   // 0.13.0：切书会作废旧建议，这里重新生成一次再应用
   await page.evaluate(() => { replyKind = 'batch'; });
-  await page.locator('[data-a=aigo]').click();
-  await page.locator('[data-a=aiapply]:not([disabled])').waitFor();
-  await page.locator('[data-a=aiapply]').click();
+  await page.evaluate(() => document.querySelector('#wbe-pane-ai [data-a=aigo]').click());
+  await page.waitForFunction(() => { const b = document.querySelector('#wbe-pane-ai [data-a=aiapply]'); return b && !b.disabled; });
+  await page.evaluate(() => document.querySelector('#wbe-pane-ai [data-a=aiapply]').click());
   await page.waitForFunction(()=>entries[0].content.includes('依海而建'));
   // The updated helper API must receive patches in its own modern shape.
   assert.equal(await page.evaluate(()=>entries[0].strategy.type),'selective');
@@ -3141,6 +3141,24 @@ try {
   await page.waitForFunction(() => /命中 1 条/.test(document.querySelector('#wbe-ptsum')?.textContent || ''), null, { timeout: 5000 });
   await page.locator('[name=t_depth]').fill('0');
   await page.waitForFunction(() => /命中 2 条/.test(document.querySelector('#wbe-ptsum')?.textContent || ''), null, { timeout: 5000 });
+
+  // 0.39.0：条目快照历史 UI（写入链路由 0.39.0 守卫 + snapshots 单测覆盖；实机验收补真实 AI 应用链路）
+  await clickTab('tool');
+  await page.locator('#wbe-acc-snaps .nvui-acc-head').click();
+  await page.waitForFunction(() => document.querySelector('#wbe-acc-snaps')?.classList.contains('is-open'));
+  // 前面的审查修复 / AI 批量修改场景已真实产生快照（各一份），这里验证列表与回滚入口
+  const snapList = await page.locator('#wbe-snaplist').textContent();
+  assert.match(snapList, /审查修复/, '快照列表应显示审查修复来源');
+  assert.match(snapList, /AI 批量修改/, '快照列表应显示 AI 批量修改来源');
+  assert.match(snapList, /回滚/, '快照应提供回滚按钮');
+  const snapCount = await page.evaluate(() => settings.st_worldbook_editor.entrySnapshots.length);
+  assert.ok(snapCount >= 2, `应至少有 2 份快照，实际 ${snapCount}`);
+  await page.locator('[data-a=snapclear]').click();
+  await page.waitForFunction(() => !!document.querySelector('[data-a=confirmok]'));
+  await page.locator('[data-a=confirmok]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.entrySnapshots.length === 0, null, { timeout: 5000 });
+  assert.match(await page.locator('#wbe-snaplist').textContent(), /还没有快照/, '清空后应回到空态');
+
 
 
   assert.deepEqual(errors,[]);
