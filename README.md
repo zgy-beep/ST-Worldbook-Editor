@@ -15,6 +15,11 @@
 - **面板 Enter 提交**：预设保存 / 重命名与命名配置保存 / 重命名的名称输入框按 Enter（非输入法组合、无修饰键）触发对应主按钮；
   校验失败时输入框标 `aria-invalid="true"` 且焦点留在输入框。
 - **焦点环**：新增 `.wbe-row / .wbe-hrow / .wbe-hitrow / .wbe-audit-tr:focus-visible` 样式，复用 Kit 焦点环令牌。
+- **实机验收**：本机 SillyTavern 1.19.0（`http://127.0.0.1:8000`，Junction 加载，真实世界书 19 条 / 真实编排 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置）只读验证：
+  条目首行 `tabindex="0"`、ArrowDown 焦点到索引 1、End 到末行（18）、Home + ArrowDown + Enter 选中第 2 条（`人物-小朱`，`aria-current` 唯一且编辑区同步）；
+  工具页以该条主关键词「小猪」触发测试，命中行 `tabindex="0" role="button"`，聚焦后 Enter 跳转并选中对应条目（uid 1）；
+  破限页名称输入框空值 Enter 提交显示「不能为空」、输入框 `aria-invalid="true"` 且焦点保留、不创建预设；填入名称 Enter 保存成功，重命名 Enter 成功，删除预设后焦点回退预设下拉，保存命名配置 Enter 成功，取消删除配置焦点回到「删除配置」，删除后回退配置下拉
+  （部分成功路径的焦点归还会被宿主 NVUI 吐司层 `#nvui-api-toast-layer` 接管，属宿主行为）；恢复原始设置后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
 
 ## 0.32.0 内联确认与破限面板的键盘焦点管理
 
