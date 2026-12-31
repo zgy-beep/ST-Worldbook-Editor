@@ -10,7 +10,7 @@ export const RELEASE_ALLOWLIST = [
   'src/index.js', 'src/runtime.js', 'src/Worldbook-Editor.js',
   'src/worldbook-api.js', 'src/ai-prompts.js', 'src/jb-presets.js',
   'src/audit-prompts.js', 'src/audit-report.js', 'src/trigger-sim.js',
-  'src/logger.js', 'src/health-rules.js',
+  'src/concurrency.js', 'src/logger.js', 'src/health-rules.js',
   'src/styles/style.css', 'src/styles/host-isolation.css',
   'ui-kit/nvui-api.js', 'ui-kit/tokens.css', 'ui-kit/components.css', 'ui-kit/LICENSE',
 ];
