@@ -4,7 +4,16 @@
 
 本扩展不再要求把整段脚本粘贴进酒馆助手的脚本库。它通过 `manifest.json` 声明入口、样式和生命周期钩子，可由 SillyTavern 扩展管理器安装；界面与运行时资源全部随扩展本地提供，不依赖网络 CDN。
 
-当前版本：`0.35.2`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+当前版本：`0.35.3`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+
+## 0.35.3 JSON 输出被截断时自动加大输出预算
+
+- **现象**（实机复现）：冲突审查这次有返回内容，但 JSON 在 4096 tokens 处被截断（`finish_reason: length`）无法解析，
+  3 次重试全部同样截断，白白浪费请求。
+- **修复**：`ask()` 在 JSON 任务遇到 `finish_reason: length / max_tokens` 时立即失败并标记 `truncated`
+  （截断的 JSON 必然无法解析，不再走无意义的解析重试）；`askJSON` 捕获后**自动把输出预算提到 4 倍（上限 65536）重试一次**；
+  二次截断时给出明确指引（调大「设置 → 最大输出 tokens」或缩小审查范围）。
+- 思考型模型的推理也占预算，因此一次提到 4 倍而不是 2 倍。
 
 ## 0.35.2 冲突审查「没有任何反应」的根因修复
 
