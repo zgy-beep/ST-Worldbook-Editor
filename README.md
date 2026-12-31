@@ -4,7 +4,7 @@
 
 本扩展不再要求把整段脚本粘贴进酒馆助手的脚本库。它通过 `manifest.json` 声明入口、样式和生命周期钩子，可由 SillyTavern 扩展管理器安装；界面与运行时资源全部随扩展本地提供，不依赖网络 CDN。
 
-当前版本：`0.37.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+当前版本：`0.38.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
 
 ## 0.36.0 接口配置 Profile、模型健康探针与会话用量统计
 
