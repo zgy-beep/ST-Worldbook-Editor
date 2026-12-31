@@ -14,6 +14,7 @@ import {
   canUseDirection,
 } from './audit-prompts.js';
 import {
+  compareAuditReports,
   auditStaleness,
   buildSavedAudit,
   countSeverities,
@@ -25,6 +26,7 @@ import {
   restoreSavedAudit,
 } from './audit-report.js';
 import { clampConcurrency, runPool } from './concurrency.js';
+import { buildEntrySnapshot, buildRollbackPatches, pushEntrySnapshot, sanitizeEntrySnapshots } from './snapshots.js';
 import { classifyKeyword, isRedosPattern } from './health-rules.js';
 import { errMeta, getLogger, safeLogText } from './logger.js';
 import { simulateTrigger } from './trigger-sim.js';
@@ -222,6 +224,8 @@ export function initializeEditor(runtime) {
       selected: new Set(),
       fixDraft: null,
       fix: null,
+      // 0.39.0：与上一份报告的对比摘要（仅内存，刷新后不保留）
+      diff: null,
       // 应用后仍保留「上次修复」的来源 / 方向 / 条数，便于用户核对（不保留可再次应用的结果）
       lastFix: null,
     },
@@ -311,6 +315,8 @@ export function initializeEditor(runtime) {
     }))
     .filter(p => p.id && p.name)
     .slice(0, 20);
+  // 条目快照历史：只保留形状正确的快照，上限 10 份（含条目正文，不进「配置备份」）
+  CFG.entrySnapshots = sanitizeEntrySnapshots(CFG.entrySnapshots);
   S.jbProfileSel = readJbProfiles(CFG.jbProfiles).some(profile => profile.id === CFG.jbActiveProfile)
     ? CFG.jbActiveProfile : '';
   S.limit = 300;
@@ -1244,6 +1250,7 @@ ${GUIDE}
       .map(r => mk({ ...r.data, group: S.ai.newGroup || undefined, pos: S.ai.newPos || undefined }));
     if (!edits.length && !adds.length) return toast.warning('所选字段都被排除，没有可应用的内容');
     const fields = ok.reduce((sum, r) => sum + (r.ch ? ['name', 'keys', 'content'].filter(key => r.ch[key] !== undefined && pick(r, key)).length : 0), 0);
+    if (edits.length) snapEntries(S.book, edits, 'AI 批量修改');
     await act(`已应用 ${ok.length} 项 / ${fields} 字段`, async () => {
       if (edits.length) await apiSetEntries(S.book, edits);
       if (adds.length) await apiCreateEntries(S.book, adds);
@@ -1676,6 +1683,13 @@ ${GUIDE}
           <p class="nvui-hint">模拟「常驻 / 主关键词 + 次要逻辑 + 概率掷骰（可复现伪随机）+ 扫描深度（只看最后 N 行）+ 递归触发（命中条目正文并入扫描池）」，并列出命中词与未触发原因；向量相似度不模拟。</p>
         </div></div>
       </div>
+      <div class="nvui-acc" id="wbe-acc-snaps">
+        <button type="button" class="nvui-acc-head" aria-expanded="false"><span class="nvui-acc-title">${ico('fa-clock-rotate-left')}条目快照历史</span><span class="nvui-acc-summary" id="wbe-snapsum"></span><i class="nvui-acc-chev" aria-hidden="true"></i></button>
+        <div class="nvui-acc-body"><div class="nvui-acc-inner">
+          <div id="wbe-snaplist"></div>
+          <div class="wbe-bar"><button type="button" class="nvui-btn is-ghost" data-a="snapclear">清空历史</button><span class="nvui-hint">AI 批量修改 / 审查修复应用前自动存快照（上限 10 份）；回滚把条目改回快照时值，可撤销。</span></div>
+        </div></div>
+      </div>
       <div class="nvui-acc is-open" id="wbe-acc-health">
         <button type="button" class="nvui-acc-head" aria-expanded="true"><span class="nvui-acc-title">${ico('fa-stethoscope')}世界书体检与一致性审查</span><span class="nvui-acc-summary" id="wbe-hsum"></span><i class="nvui-acc-chev" aria-hidden="true"></i></button>
         <div class="nvui-acc-body"><div class="nvui-acc-inner">
@@ -1788,6 +1802,24 @@ ${GUIDE}
       (h.length ? h.slice(0, 80).map(([u, m, n, lvl]) => `<div class="wbe-hrow" data-a="goto" data-u="${esc(u)}" tabindex="0" role="button"><span class="nvui-badge ${badgeMap[lvl] || 'is-warn'}">${lvl === 'danger' ? '严重' : lvl === 'warn' ? '警告' : '提示'}</span> <b>${esc(n)}</b> <span class="nvui-muted">${esc(m)}</span></div>`).join('') + (h.length > 80 ? `<p class="nvui-hint">还有 ${h.length - 80} 条未显示</p>` : '') : '<div class="nvui-alert is-success"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span>没有发现明显问题</span></div>'));
     renderConflicts();
     if ($('[name=probe]', root).val()) runTest();
+    renderSnaps();
+  }
+  /** 0.39.0：工具页条目快照历史列表。 */
+  function renderSnaps() {
+    const list = sanitizeEntrySnapshots(CFG.entrySnapshots);
+    const el = $('#wbe-snaplist', root);
+    if (el.length) {
+      el.html(list.length ? list.map(snap => {
+        const names = snap.entries.map(entry => entry.name || ('#' + entry.uid)).join('、');
+        return `<div class="wbe-card wbe-mt-1">
+          <div class="wbe-ln"><b>${esc(new Date(snap.at).toLocaleString())}</b> <span class="nvui-badge is-info">${esc(snap.source || '来源未知')}</span> <span class="nvui-hint">${esc(snap.book)} · ${snap.entries.length} 条</span></div>
+          <div class="wbe-ln nvui-hint">${esc(names.length > 80 ? names.slice(0, 80) + '…' : names)}</div>
+          <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-ghost" data-a="snapback" data-k="${esc(snap.id)}"${snap.book === S.book ? '' : ' disabled title="快照来自其他世界书"'}}>回滚</button></div>
+        </div>`;
+      }).join('') : '<p class="nvui-hint">还没有快照。AI 批量修改或审查修复应用时会自动保存。</p>');
+    }
+    const sum = $('#wbe-snapsum', root);
+    if (sum.length) sum.text(list.length ? `${list.length} 份` : '');
   }
   function renderConflicts() {
     const cfs = S.tool.aiConflicts || [];
@@ -1836,12 +1868,26 @@ ${GUIDE}
   function directionText(key) {
     return (FIX_DIRECTIONS.find(item => item.key === key) || {}).label || '由 AI 给出具体修改';
   }
+  /** 0.39.0：AI 写入前拍条目快照（持久化，上限 10 份，可在工具页回滚）。 */
+  function snapEntries(book, edits, source) {
+    const targets = edits
+      .map(edit => S.entries.find(entry => String(entry.uid) === String(edit.uid)))
+      .filter(Boolean);
+    const snapshot = buildEntrySnapshot(book, targets, source);
+    if (!snapshot) return;
+    CFG.entrySnapshots = pushEntrySnapshot(CFG.entrySnapshots, snapshot);
+    saveCfg();
+    logAI.info('已保存条目快照', { book, source, entries: snapshot.entries.length });
+  }
   function clearSavedAudit() {
     if (CFG.auditSaved == null) return;
     CFG.auditSaved = null;
     saveCfg();
   }
   function persistAudit(report, meta) {
+    // 0.39.0：覆盖上一份留存前先对比，产出「新增 / 已解决」摘要
+    const prevSaved = CFG.auditSaved;
+    S.audit.diff = prevSaved ? compareAuditReports(prevSaved.report, report) : null;
     const saved = buildSavedAudit(report, meta);
     if (!saved) {
       CFG.auditSaved = null;
@@ -2004,6 +2050,12 @@ ${GUIDE}
     const staleBar = stale.stale
       ? `<div class="nvui-alert is-danger wbe-mt-2"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>审查结果已失效：${esc(stale.reason)}。失效报告不能发起修复，请重新审查。</span><button type="button" class="nvui-btn is-sm is-secondary" data-a="auditgo">重新审查</button></div>`
       : '';
+    const diffBar = a.diff && (a.diff.added.length || a.diff.resolved.length)
+      ? `<details class="wbe-mt-2"><summary class="nvui-hint"><span class="nvui-badge is-info">对比上次</span> 新增 ${a.diff.added.length} · 已解决 ${a.diff.resolved.length} · 仍在 ${a.diff.keptCount}</summary>`
+        + (a.diff.added.length ? a.diff.added.map(c => `<div class="wbe-ln nvui-hint"><span class="nvui-badge is-warn">新增</span> ${esc(c.summary || '（无摘要）')}</div>`).join('') : '')
+        + (a.diff.resolved.length ? a.diff.resolved.map(c => `<div class="wbe-ln nvui-hint"><span class="nvui-badge is-success">已解决</span> ${esc(c.summary || '（无摘要）')}</div>`).join('') : '')
+        + `</details>`
+      : '';
     const skippedBar = a.meta?.skipped?.length
       ? `<div class="nvui-alert is-warn wbe-mt-2"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>${a.meta.skipped.length} 条因上游内容审核被跳过，未纳入本次审查：${esc(a.meta.skipped.map(item => item.name || `UID ${item.uid}`).join('、'))}</span></div>`
       : '';
@@ -2020,7 +2072,7 @@ ${GUIDE}
     box.html(`<div class="wbe-card ${report.conflicts.length ? 'wbe-card-danger' : 'wbe-card-accent'} wbe-mt-2">
       <div class="wbe-ahd"><span class="nvui-badge ${report.conflicts.length ? 'is-danger' : 'is-success'}">审查报告</span><b>${esc(title)}</b></div>
       ${staleBar}
-      ${skippedBar}
+      ${diffBar}${skippedBar}
       ${rows ? `<div class="wbe-audit-table"><div class="wbe-audit-tr wbe-audit-th"><span class="wbe-audit-td">#</span><span class="wbe-audit-td">类型</span><span class="wbe-audit-td">涉及条目</span><span class="wbe-audit-td">严重程度</span><span class="wbe-audit-td">摘要</span></div>${rows}</div>` : '<div class="nvui-alert is-success wbe-mt-2"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span>未发现矛盾。若怀疑漏检，可在审查规则里指定关注点后重新审查。</span></div>'}
       ${fixBar}
       ${multiDraft}
@@ -2321,6 +2373,7 @@ ${GUIDE}
       const names = outsiders.map(edit => A.name(S.entries.find(entry => String(entry.uid) === String(edit.uid))) || String(edit.uid)).join('、');
       if (!(await confirmInline(`修复建议包含报告项以外的条目（${names}）。这属于跨条目连锁修改，是否继续？`))) return;
     }
+    snapEntries(S.book, edits, '审查修复');
     await act(`已应用 ${edits.length} 项修复`, () => apiSetEntries(S.book, edits));
     logAI.info('审查修复已应用', { items: edits.length, fields: auditFieldCount(ok), conflicts: fix.ids.length });
     a.lastFix = { ids: fix.ids.slice(), direction: fix.direction, items: edits.length, at: Date.now() };
@@ -4322,6 +4375,39 @@ ${GUIDE}
       try { const t0 = Date.now(), r = await askOnce('你是测试助手。', '只回复：OK'); $('#wbe-setmsg', root).text(`成功（${Date.now() - t0}ms）：${String(r).slice(0, 40)}`); logAI.info('AI 连接测试成功', { ms: Date.now() - t0 }); }
       catch (err) { logAI.error('AI 连接测试失败', { error: errMeta(err) }); $('#wbe-setmsg', root).text('失败：' + (err.message || err)); }
       finally { $('[data-a=settest]', root).prop('disabled', false).html('测试连接'); }
+    },
+    snapback(el) {
+      const id = el?.attr ? el.attr('data-k') : el?.dataset?.k;
+      const snap = sanitizeEntrySnapshots(CFG.entrySnapshots).find(item => item.id === id);
+      if (!snap) return toast.warning('快照不存在或已被清理');
+      if (snap.book !== S.book) return toast.warning('快照来自其他世界书，请先切换后再回滚');
+      const patches = buildRollbackPatches(snap).map(item => {
+        const entry = S.entries.find(candidate => String(candidate.uid) === String(item.uid));
+        if (!entry) return null;
+        const ch = {};
+        if (item.name !== undefined) ch.name = item.name;
+        if (item.content !== undefined) ch.content = item.content;
+        if (item.key !== undefined) ch.keys = item.key;
+        return Object.keys(ch).length ? patch(entry, ch) : null;
+      }).filter(Boolean);
+      if (!patches.length) return toast.warning('快照涉及的条目已不存在');
+      confirmInline(`回滚 ${patches.length} 个条目到 ${new Date(snap.at).toLocaleString()} 的快照值？（可撤销）`, { confirmText: '回滚' }).then(async ok => {
+        if (!ok) return;
+        await act(`已回滚 ${patches.length} 个条目（快照 ${snap.source || ''}）`, () => apiSetEntries(S.book, patches));
+        logAI.info('条目快照已回滚', { book: snap.book, entries: patches.length, at: snap.at });
+        renderSnaps();
+      });
+    },
+    snapclear() {
+      if (!CFG.entrySnapshots.length) return toast.warning('快照历史已为空');
+      confirmInline(`清空全部 ${CFG.entrySnapshots.length} 份条目快照？回滚入口将不可用。`, { confirmText: '清空' }).then(ok => {
+        if (!ok) return;
+        CFG.entrySnapshots = [];
+        saveCfg();
+        renderSnaps();
+        toast.success('已清空快照历史');
+        logAI.info('条目快照历史已清空');
+      });
     },
     tfind() { const h = findHits(); $('#wbe-tmsg', root).text(h.length ? `命中 ${h.length} 个条目：` + h.slice(0, 6).map(x => A.name(x.e)).join('、') + (h.length > 6 ? '…' : '') : '没有命中'); $('#wbe-tsum', root).text(h.length ? `命中 ${h.length} 条` : ''); },
     async treplace() {

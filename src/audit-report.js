@@ -463,6 +463,34 @@ function sanitizeSavedMeta(raw) {
  * 生成可写入扩展设置的审查报告快照（只含报告与展示元信息，不含提示词 / 密钥）。
  * 结构异常或序列化超过上限时返回 null，由调用方提示并清空旧留存。
  */
+/**
+ * 0.39.0：对比上一份与本次审查报告，产出「新增 / 已解决」清单。
+ * 冲突没有稳定 id（每次审查重新编号），用「摘要 + 来源 uid 集合」做匹配键；
+ * 摘要相同的宽松匹配宁可少报也不误报（匹配不上就归入两侧清单，用户自行判断）。
+ * @param {object|null} prev 上一份报告（normalize 后）
+ * @param {object} cur 本次报告
+ * @returns {{added: object[], resolved: object[], keptCount: number}|null}
+ */
+export function compareAuditReports(prev, cur) {
+  const conflictsOf = r => (r && typeof r === 'object' && Array.isArray(r.conflicts)) ? r.conflicts.filter(c => c && typeof c === 'object') : [];
+  const keyOf = c => {
+    const uids = (Array.isArray(c.sources) ? c.sources : [])
+      .map(source => source && source.uidValid ? String(source.uid) : '')
+      .filter(Boolean).sort().join(',');
+    return `${String(c.summary || '').trim()}::${uids}`;
+  };
+  const light = c => ({ id: c.id, summary: String(c.summary || ''), severity: c.severity, type: c.type, uids: (Array.isArray(c.sources) ? c.sources : []).map(source => source && source.uidValid ? source.uid : null).filter(v => v != null) });
+  const prevMap = new Map(conflictsOf(prev).map(c => [keyOf(c), light(c)]));
+  const curKeys = new Set(conflictsOf(cur).map(keyOf));
+  const added = conflictsOf(cur).filter(c => !prevMap.has(keyOf(c))).map(light);
+  const resolved = conflictsOf(prev).filter(c => !curKeys.has(keyOf(c)));
+  const keptCount = conflictsOf(cur).length - added.length;
+  // 没有上一份可对比（首次审查 / 上一份为空报告）：不产出对比，UI 侧也不显示摘要条
+  if (!conflictsOf(prev).length) return null;
+  if (!conflictsOf(prev).length && !conflictsOf(cur).length) return null;
+  return { added, resolved, keptCount };
+}
+
 export function buildSavedAudit(report, meta = {}, now = Date.now()) {
   if (!report || typeof report !== 'object' || Array.isArray(report)) return null;
   if (report.schema !== AUDIT_SCHEMA || !Array.isArray(report.conflicts)) return null;
