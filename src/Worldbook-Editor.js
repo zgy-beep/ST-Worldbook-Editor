@@ -774,9 +774,9 @@ ${GUIDE}
   }
   async function askJSON(system, user, options = {}) {
     const recover = typeof options.recover === 'function' ? options.recover : null;
-    const attempt = async ({ retry = false, reinforce = false } = {}) => {
+    const attempt = async ({ retry = false, reinforce = false, maxTokens } = {}) => {
       const extraPost = reinforce ? [REFUSAL_REINFORCE] : [];
-      const rawText = await askOnce(system, user, { format: 'json', retry, extraPost });
+      const rawText = await askOnce(system, user, { format: 'json', retry, extraPost, maxTokens });
       try {
         return parseAIJSON(rawText);
       } catch (err) {
@@ -792,6 +792,20 @@ ${GUIDE}
       return await attempt({});
     } catch (first) {
       err = first;
+    }
+    // 截断换更大的预算重试一次，与拒答 / 格式重试分开处理
+    if (err?.truncated) {
+      // 思考型模型的推理也要占预算：一次提到 4 倍（上限 65536），避免连续截断浪费请求
+      const bumped = Math.min((CFG.maxTokens || 4096) * 4, 65536);
+      logAI.warn('JSON 输出被 max_tokens 截断，加大输出预算重试一次', { from: CFG.maxTokens, to: bumped });
+      try {
+        return await attempt({ maxTokens: bumped });
+      } catch (second) {
+        if (second?.truncated) {
+          throw new Error(`输出再次被「最大输出 tokens」截断（本次已自动加大到 ${bumped}）：模型输出过长。请在「设置」里调大「最大输出 tokens」，或缩小审查范围 / 精简条目后重试`);
+        }
+        throw second;
+      }
     }
     if (!retryable(err)) throw err;
     logAI.warn(err.refused ? '模型拒绝执行，追加加固指令重试' : 'AI 返回非法 JSON，按契约重试一次', { error: errMeta(err) });
@@ -910,7 +924,7 @@ ${GUIDE}
     return { text: String(value ?? ''), finish: '', tools: [] };
   }
 
-  async function ask(system, user, { format = 'text', retry = false, extraPost = [] } = {}) {
+  async function ask(system, user, { format = 'text', retry = false, extraPost = [], maxTokens } = {}) {
     const th = getTH();
     if (typeof th.generateRaw !== 'function') throw new Error('酒馆助手未就绪或没有 generateRaw 接口，请启用或更新酒馆助手');
     const layers = resolveJailbreakLayers({ enabled: CFG.jbEnabled !== false, pre: CFG.jbPre, post: CFG.jbPost, extraPost });
@@ -923,7 +937,7 @@ ${GUIDE}
       if (!CFG.apiurl || !CFG.model) throw new Error('请先在「设置」里填写接口地址和模型');
       // 酒馆后端会自动拼接 /chat/completions；地址里再带一遍会 404，这里快速报错并给出改法
       if (/\/chat\/completions\/?$/i.test(CFG.apiurl.trim())) throw new Error('接口地址末尾不需要 /chat/completions：酒馆会自动拼接，请把「接口地址」改成以根路径结尾（例如 https://api.example.com/v1）后重试');
-      cfg.custom_api = { apiurl: CFG.apiurl, key: CFG.key, model: CFG.model, max_tokens: CFG.maxTokens, temperature: CFG.temp };
+      cfg.custom_api = { apiurl: CFG.apiurl, key: CFG.key, model: CFG.model, max_tokens: maxTokens || CFG.maxTokens, temperature: CFG.temp };
     }
     logAI.debug('AI 请求', {
       mode: CFG.mode,
@@ -974,6 +988,13 @@ ${GUIDE}
         throw new Error('模型未返回任何文本（finish_reason: stop）：思考型模型常把输出预算耗在推理上。可在「设置」里调大「最大输出 tokens」，或换用非思考模型 / 精简预设后重试');
       }
       throw new Error('模型未返回任何文本（可能被截断），请检查预设 / 模型后重试');
+    }
+    // JSON 契约下被截断的输出必然无法解析：立即失败并标记，由 askJSON 决定是否加大预算重试
+    const finish = String(reply.finish || '').toLowerCase();
+    if (format === 'json' && (finish === 'length' || finish === 'max_tokens')) {
+      const err = new Error(`输出被「最大输出 tokens」截断（finish_reason: ${reply.finish}）：JSON 不完整，无法解析`);
+      err.truncated = true;
+      throw err;
     }
     if (reply.tools.length) {
       logAI.warn('AI 同时返回工具调用与文本，已按文本解析', { finish: reply.finish || 'unknown', toolCalls: reply.tools.length });

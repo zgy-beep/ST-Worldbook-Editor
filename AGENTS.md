@@ -382,6 +382,12 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **JSON 截断自动加大输出预算（0.35.3，2026-12-31）**：实机复现冲突审查返回内容但 JSON 在 max_tokens 4096 处截断（finish_reason: length），3 次重试全部截断；
+  `ask()` 对 JSON 任务在 `finish === 'length' || 'max_tokens'` 时立即失败并标记 `err.truncated`（不再走无效的解析重试）；
+  `askJSON` 捕获 truncated 后自动以 `min(CFG.maxTokens * 4, 65536)` 重试一次（`ask` 新增 `maxTokens` 覆盖参数，作用于 `custom_api.max_tokens`），二次截断给出「调大最大输出 tokens / 缩小审查范围」指引。
+  测试：`ui-contract` 0.35.3 守卫（truncated 标记、4 倍预算、二次截断指引、覆盖参数）、冒烟新增 `truncated-json` 场景断言两次调用 `custom_api.max_tokens` 为 [4096, 16384] 与最终状态行指引；测试总数 209。
+  变异验证 6 项全部捕获（不标记截断、不加大预算、二次截断无指引、预算覆盖不生效；其中「二次截断」先漏检——守卫只断言文案存在未断言抛出位置，补 `if (second?.truncated) {`+throw 相邻断言后捕获）。
+  **测试坑**：截断检查必须放在「空文本」分支之外（截断时文本非空），第一版误放进空文本分支导致冒烟超时。
 - **冲突审查无反应的根因修复（0.35.2，2026-12-31）**：实机确认「AI 深度事实矛盾与冲突审查」无反应的根因是上游思考型模型
   （pg-gemini-3.8-flash）把 max_tokens 全部耗在推理上返回空正文（content: '' / finish stop / completion_tokens 4092），
   `aiconflict` 失败路径 `st.text('')` 清空状态行 + toast 转瞬即逝。

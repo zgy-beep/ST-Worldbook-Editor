@@ -930,6 +930,17 @@ test('0.35.2 empty upstream text gets actionable hints and conflict status keeps
   assert.doesNotMatch(cf,/st\.text\(''\)/);
 });
 
+test('0.35.3 truncated JSON output escalates the token budget once',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  assert.match(editor,/if \(format === 'json' && \(finish === 'length' \|\| finish === 'max_tokens'\)\)/);
+  assert.match(editor,/err\.truncated = true;/);
+  assert.match(editor,/const bumped = Math\.min\(\(CFG\.maxTokens \|\| 4096\) \* 4, 65536\);/);
+  assert.match(editor,/max_tokens: maxTokens \|\| CFG\.maxTokens/);
+  assert.match(editor,/JSON 输出被 max_tokens 截断，加大输出预算重试一次/);
+  assert.match(editor,/输出再次被「最大输出 tokens」截断（本次已自动加大到/);
+  assert.match(editor,/if \(second\?\.truncated\) \{\s*\n\s*throw new Error\(`输出再次被/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

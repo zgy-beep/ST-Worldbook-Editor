@@ -201,6 +201,7 @@ window.TavernHelper = {
       pending:[{summary:'港口扩建年份',reason:'原文没有给出'}]
     });
     if (replyKind==='fix') return JSON.stringify([{uid:100,content:'第 1 条填充内容（已按 A 改写）。'}]);
+    if (replyKind==='truncated-json') return {content:'[ { "uid": 1, ',finish_reason:'length'};
     if (replyKind==='empty-stop') return {content:'',finish_reason:'stop'};
     if (replyKind==='toolcall') return {content:'',finish_reason:'tool_calls',
       tool_calls:[{type:'function',function:{name:'game_content',arguments:'{"secret":"不应被当正文"}'}}]};
@@ -3052,6 +3053,15 @@ try {
   assert.match(cfStatus, /最大输出 tokens/);
   assert.match(cfStatus, /审查失败：模型未返回任何文本/);
   await page.waitForFunction(() => [...document.querySelectorAll('.nvui-toast')].some(n => /审查失败：模型未返回任何文本/.test(n.textContent || '')));
+
+  // 0.35.3：JSON 被截断时自动加大输出预算重试一次，再失败给出明确指引
+  await page.evaluate(() => { replyKind = 'truncated-json'; });
+  const callsBefore = await page.evaluate(() => calls.length);
+  await page.locator('[data-a=aiconflict]').click();
+  await page.waitForFunction(() => /输出再次被「最大输出 tokens」截断/.test(document.querySelector('#wbe-cf-status')?.textContent || ''));
+  const truncCalls = await page.evaluate((n) => calls.slice(n).map(c => c.custom_api?.max_tokens), callsBefore);
+  assert.deepEqual(truncCalls, [4096, 16384], '截断后应自动以 4 倍预算重试一次');
+  assert.match(await page.evaluate(() => document.querySelector('#wbe-cf-status')?.textContent || ''), /调大「最大输出 tokens」/);
 
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');
