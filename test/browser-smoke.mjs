@@ -2943,6 +2943,62 @@ try {
   assert.equal(xssCheck.triggered, undefined, '恶意字段不得执行脚本');
   assert.equal(xssCheck.warn, '50%', '概率角标仍应正常显示');
 
+  // 0.34.0：拉取模型列表持久化并显示为可见下拉；错误响应不再假报成功；上游 503 给出可操作提示
+  await clickTab('set');
+  await page.waitForFunction(() => !!document.querySelector('[name=s_apiurl]'));
+  if (!(await page.locator('#wbe-acc-api').evaluate(el => el.classList.contains('is-open')))) {
+    await page.locator('#wbe-acc-api .nvui-acc-head').click();
+    await page.waitForFunction(() => document.querySelector('#wbe-acc-api')?.classList.contains('is-open'));
+  }
+  await page.locator('[name=s_apiurl]').fill(origin + '/mock/v1');
+  await page.locator('[name=s_apiurl]').press('Tab');
+  await page.route(origin + '/mock/v1/models', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ data: [{ id: 'model-b' }, { id: 'model-a' }] }),
+  }));
+  await page.locator('[data-a=setmodels]').click();
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-models option').length === 2);
+  const modelPick = await page.evaluate(() => ({
+    options: [...document.querySelectorAll('[name=s_modelpick] option')].map(o => o.value),
+    datalist: [...document.querySelectorAll('#wbe-models option')].map(o => o.value),
+    persisted: [...(settings.st_worldbook_editor.models || [])],
+    selected: document.querySelector('[name=s_modelpick]')?.value || '',
+    setmsg: document.querySelector('#wbe-setmsg')?.textContent || '',
+  }));
+  assert.deepEqual(modelPick.datalist, ['model-a', 'model-b'], '拉取的模型应写入 datalist');
+  assert.deepEqual(modelPick.options, ['', 'model-a', 'model-b'], '应渲染可见的已拉取模型下拉');
+  assert.deepEqual(modelPick.persisted, ['model-a', 'model-b'], '模型列表应持久化到设置');
+  assert.match(modelPick.setmsg, /已拉取 2 个模型/);
+  await page.locator('[name=s_modelpick]').selectOption('model-a');
+  await page.waitForFunction(() => settings.st_worldbook_editor.model === 'model-a');
+  assert.equal(await page.evaluate(() => document.querySelector('[name=s_model]')?.value), 'model-a', '选择下拉应回填模型输入框');
+  // 重绘设置页后下拉仍从持久化列表恢复
+  await page.locator('[data-a=logdebug]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[name=s_modelpick] option').length === 3);
+  assert.equal(await page.evaluate(() => document.querySelector('[name=s_modelpick]')?.value), 'model-a');
+  // 接口返回 {error} 时不得假报成功，也不得覆盖已有列表
+  await page.unroute(origin + '/mock/v1/models');
+  await page.route(origin + '/mock/v1/models', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ error: { message: 'invalid key' } }),
+  }));
+  await page.locator('[data-a=setmodels]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.nvui-toast')].some(n => /拉取失败：invalid key/.test(n.textContent || '')));
+  const modelErr = await page.evaluate(() => ({
+    models: [...(settings.st_worldbook_editor.models || [])],
+    datalist: document.querySelectorAll('#wbe-models option').length,
+  }));
+  assert.deepEqual(modelErr.models, ['model-a', 'model-b'], '拉取失败不得覆盖已有模型列表');
+  assert.equal(modelErr.datalist, 2);
+  // 上游 Service Unavailable：错误信息带可操作排查提示
+  await page.evaluate(() => { window.serverErrorOnce = 5; });
+  await page.locator('[data-a=settest]').click();
+  await page.waitForFunction(() => /上游接口暂时不可用/.test(document.querySelector('#wbe-setmsg')?.textContent || ''));
+  const upstreamMsg = await page.evaluate(() => document.querySelector('#wbe-setmsg')?.textContent || '');
+  assert.match(upstreamMsg, /Service Unavailable/);
+  assert.match(upstreamMsg, /不是本扩展配置问题/);
+  await page.evaluate(() => { window.serverErrorOnce = 0; });
+
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');
 } finally {

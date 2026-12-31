@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   apiurl: '',
   key: '',
   model: '',
+  // 最近一次「拉取模型列表」的结果，供设置页下拉选择；只保存模型名，不含接口地址 / Key
+  models: [],
   temp: 0.7,
   maxTokens: 4096,
   style: '',

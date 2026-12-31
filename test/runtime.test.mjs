@@ -24,6 +24,7 @@ test('settings migrate legacy fields while keeping existing ST values and unknow
   assert.equal(cfg.customFuture,true);assert.equal(cfg.unknownLegacy,7);
   assert.deepEqual(cfg.jbPre,[]);assert.deepEqual(cfg.jbPost,[]);assert.deepEqual(cfg.jbCustomPresets,[]);
   assert.equal(cfg.aiScope,'cur','上次 AI 范围默认当前条目');
+  assert.deepEqual(cfg.models,[],'已拉取模型列表默认空数组');
   for(const gone of ['jailbreak','jbHead','jbTail'])
     assert.equal(Object.prototype.hasOwnProperty.call(cfg,gone),false,`旧键 ${gone} 应已迁移并删除`);
   assert.deepEqual(f.store.other,{keep:true});assert.ok(f.saves>0);

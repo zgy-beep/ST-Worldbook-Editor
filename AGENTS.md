@@ -382,6 +382,14 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **模型列表持久化与上游不可用提示（0.34.0，2026-12-31）**：`DEFAULT_SETTINGS` 新增 `models: []`（`src/runtime.js`），编辑器初始化时只保留非空字符串、去重排序并限制 500 条；
+  设置页模型输入框保留 datalist（数据源改为 `CFG.models`），有已拉取模型时额外渲染可见下拉 `select[name=s_modelpick]`（`aria-label="已拉取的模型"`，首项占位）；
+  `cfgSync` 处理 `s_modelpick` 回填 `[name=s_model]` 并保存，手填 `s_model` 时同步下拉选中态。
+  `setmodels(el)` 校验 HTTP 状态与响应体 `error`（字符串或 `error.message`），成功写入 `CFG.models` → `saveCfg()` → `renderSet()` 并提示「已拉取 N 个模型」；0 个模型只提示手动输入，失败保留旧列表，请求期间禁用按钮。
+  新增 `withUpstreamHint(err)`（`ask()` catch 调用）：`Service Unavailable` / `key pool` / `temporarily unavailable` / `Bad Gateway` / `Gateway Time-out` / `50[234]` 追加「上游接口暂时不可用，不是本扩展配置问题…」提示。
+  测试：`ui-contract` 0.34.0 守卫（`models` 默认值、datalist 数据源、可见下拉标记与三元条件、`cfgSync` 下拉回填与手填同步、`setmodels` 校验 / 保存 / 重绘 / 错误文案、禁止 `S.models`、`withUpstreamHint` 与 `ask` 调用）、`runtime` 默认值断言、冒烟覆盖拉取模型写入 datalist / 下拉 / 设置、选择回填输入框、重绘后恢复、200 响应 `{error}` 不覆盖旧列表、上游 Service Unavailable 提示；测试总数 206。
+  变异验证 9 项全部捕获（`setmodels` 不重绘、不校验 200 的 `error`、不校验 HTTP 状态、下拉选择不回填输入框、去掉上游提示、隐藏已拉取下拉、不读取持久化列表、去掉 `models` 默认字段；另 1 项冒烟验证 `setmodels` 不重绘时下拉场景失败）。
+  **冒烟坑**：冒烟有全局断言禁止非本地源请求，模型接口 URL 用 `origin + '/mock/v1'` 并通过 `page.route` 拦截；设置页接口折叠卡可能已折叠，填表前先确认 `#wbe-acc-api.is-open`。
 - **键盘可达性：列表行操作与面板 Enter 提交（0.33.0，2026-12-31）**：条目行 `.wbe-row` 加 `tabindex="0"` 与 `aria-current`（`updateRowSelection` 同步所有行的类与属性）；
   委托 `root.on('keydown', '.wbe-row', ...)` 忽略内部 `input / button / select / textarea / label / .wbe-grip`，Enter / 空格 `select(uid)`，方向键 / Home / End 在 `#wbe-items .wbe-row` 间移动焦点；
   `.wbe-hrow` / `.wbe-hitrow` / `.wbe-audit-tr` 加 `tabindex="0" role="button"`，通用 `root.on('keydown', '[data-a]', ...)` 跳过原生控件后 Enter / 空格 `this.click()`；

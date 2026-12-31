@@ -858,6 +858,35 @@ test('0.33.0 rows and panel forms are keyboard operable',()=>{
   assert.match(css,/outline: var\(--nvui-focus-ring-w\) solid var\(--nvui-focus-ring-color\);/);
 });
 
+test('0.34.0 fetched models persist and stay visible as a selectable list',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const runtime=read('src/runtime.js');
+  assert.match(runtime,/models: \[\],/);
+  assert.ok(editor.includes('datalist id="wbe-models">${c.models.map(m =>'));
+  assert.ok(editor.includes("${c.models.length ? row('已拉取模型', `<select class=\"nvui-input\" name=\"s_modelpick\" aria-label=\"已拉取的模型\">"));
+  assert.ok(editor.includes('aria-label="已拉取的模型"'));
+  assert.ok(editor.includes('从已拉取的 ${c.models.length} 个模型中选择'));
+  assert.match(editor,/CFG\.models = \[\.\.\.new Set\(\(Array\.isArray\(CFG\.models\)/);
+  const cfg=editor.match(/function cfgSync\(el\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(cfg,/if \(n === 's_modelpick'\)/);
+  assert.match(cfg,/CFG\.model = el\.value;/);
+  assert.match(cfg,/\$\('\[name=s_model\]', root\)\.val\(el\.value\)/);
+  assert.match(cfg,/CFG\.models\.includes\(CFG\.model\) \? CFG\.model : ''/);
+  const setmodels=editor.match(/async setmodels\(el\) \{[\s\S]*?\n    \},/)?.[0] || '';
+  assert.match(setmodels,/if \(!r\.ok\) throw new Error\(upstreamErr/);
+  assert.match(setmodels,/if \(upstreamErr\) throw new Error\(upstreamErr\)/);
+  assert.match(setmodels,/CFG\.models = list;/);
+  assert.match(setmodels,/saveCfg\(\);/);
+  assert.match(setmodels,/renderSet\(\);/);
+  assert.match(setmodels,/toast\.error\(\`拉取失败：\$\{err\?\.message \|\| err\}/);
+  assert.doesNotMatch(editor,/S\.models/);
+  const hint=editor.match(/function withUpstreamHint\(err\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(hint,/UPSTREAM_UNAVAILABLE\.test\(msg\)/);
+  assert.match(hint,/上游接口暂时不可用，不是本扩展配置问题/);
+  const ask=editor.match(/async function ask\(system, user[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(ask,/throw withUpstreamHint\(err\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用
