@@ -382,6 +382,12 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **实机验收修复（0.39.1，2026-12-31）**：统一实机验收（真实 ST + 真实中转，Playwright 驱动 17 场景）发现两个静默失效缺陷——
+  `runTest` 把 probe 文本字符串当工具状态读（`t.depth`/`t.rec` 恒 `undefined`，扫描深度与递归从未生效，改为读 `S.tool`）；
+  `runAudit` 开始时 `clearSavedAudit()` 清掉上一份留存，导致 `persistAudit` 的 `prevSaved` 恒为 null、「对比上次」永不渲染（移到取消分支，正常完成靠 `persistAudit` 覆盖）。
+  守卫同步更新（0.38.0 断言改读 `S.tool`；runAudit 开始断言不清留存）；测试总数 231 不变，冒烟与实机复验通过。
+  **实机坑**：TavernHelper 文件操作有延迟一致（建书后需轮询确认）；Kit 折叠条内元素 Playwright 判 hidden（DOM 点击 + 效果验证）；
+  设置页重渲染会让旧节点脱离 DOM（点击无效，需重查询）；TH 新接口条目用 `strategy`/`position` 嵌套格式。
 - **审查报告对比与条目快照历史（0.39.0，2026-12-31）**：`compareAuditReports(prev, cur)`（audit-report.js）按「摘要 + 来源 uid 集合」匹配，产出 `{added, resolved, keptCount}`；prev 无冲突（首次审查）返回 null，UI 不显示摘要条；
   `persistAudit` 覆盖上一份留存前先对比，diff 写入 `S.audit.diff`（仅内存）并在报告卡渲染「对比上次」折叠清单；
   新增零依赖模块 `src/snapshots.js`（`sanitizeEntrySnapshots` 形状清洗 + 坏条目剔除、`buildEntrySnapshot` / `pushEntrySnapshot` 上限 10、`buildRollbackPatches` 空字段不写入）；
