@@ -2104,7 +2104,8 @@ ${GUIDE}
     const truncated = targets.filter(entry => auditEntryView(entry).truncated).length;
     a.busy = true; a.cancel = false; a.report = null; a.meta = null; a.selected.clear();
     a.fix = null; a.fixDraft = null; a.lastFix = null;
-    clearSavedAudit();
+    // 0.39.0：这里不能 clearSavedAudit()——persistAudit 要拿上一份留存算「新增/已解决」，
+    // 先清掉会让「对比上次」永远不渲染（实机验收发现）。留存由 persistAudit 覆盖，clearAudit 手动清。
     a.status = batches.length > 1 ? `审查中 1/${batches.length}…` : '审查中…';
     renderAudit();
     logAI.info('AI 审查开始', { entries: targets.length, batches: batches.length, chars, withChar: !!character, budget: auditBudget, concurrency: clampConcurrency(CFG.aiConcurrency) });
@@ -2195,6 +2196,8 @@ ${GUIDE}
       if (a.cancel && !parts.length) {
         a.report = null;
         a.meta = null;
+        // 取消不产生新报告：上一份留存一并清除（0.13.1 语义；正常完成时留存由 persistAudit 覆盖）
+        clearSavedAudit();
         a.status = '已取消审查（未生成报告）';
       } else if (auditBook !== S.book) {
         a.report = null;

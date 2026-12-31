@@ -427,7 +427,8 @@ test('0.15.0 audit report persistence is bound to source book and fingerprints',
   }
   assert.match(editor,/persistAudit\(report, a\.meta\)/);
   assert.match(editor,/function clearAudit\(\) \{[\s\S]*?clearSavedAudit\(\);[\s\S]*?renderAudit\(\);/);
-  assert.match(editor,/a\.fix = null; a\.fixDraft = null; a\.lastFix = null;\r?\n\s+clearSavedAudit\(\);/);
+  // 0.39.0 修复：runAudit 开始不得清留存，否则 persistAudit 的 prevSaved 恒为 null，「对比上次」永不渲染
+  assert.doesNotMatch(editor,/a\.fix = null; a\.fixDraft = null; a\.lastFix = null;\r?\n\s+clearSavedAudit\(\);/);
   // 切换世界书后旧报告的跳转按钮不得指向新书同 uid 条目
   assert.match(editor,/const sameBook = String\(S\.audit\.report\?\.meta\?\.book \?\? ''\) === String\(S\.book\);/);
 });
