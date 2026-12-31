@@ -203,6 +203,8 @@ export function initializeEditor(runtime) {
   ];
   const S = {
     books: [], book: '', entries: [], sel: null, checked: new Set(), q: '', flt: 'all', groupFlt: 'all', sort: 'idx', tab: 'entries', view: 'edit', dirty: false, undo: [],
+    // 会话 AI 用量：只累计次数与 tokens（usage 缺失时估算），仅内存、不持久化、不含内容
+    usage: { requests: 0, fail: 0, prompt: 0, completion: 0, total: 0, estimated: false },
     importDraft: null,
     tool: { find: '', rep: '', re: false, probe: '', f: { content: true, keys: false, name: false }, aiConflicts: [], conflictSrc: null, healthStale: true, bpos: 'after_character_definition' },
     // AI 审查（只读）与「从冲突发起修复」：与 S.ai 完全分离，不复用「修改结果为空」语义
@@ -295,6 +297,18 @@ export function initializeEditor(runtime) {
   CFG.jbActiveProfile = typeof CFG.jbActiveProfile === 'string' ? CFG.jbActiveProfile : '';
   // 已拉取模型列表：只保留非空字符串并去重，避免旧存档 / 手改配置带入脏值
   CFG.models = [...new Set((Array.isArray(CFG.models) ? CFG.models : []).filter(m => typeof m === 'string').map(m => m.trim()).filter(Boolean))].sort().slice(0, 500);
+  // 接口配置 Profile：只保留形状正确的对象，防止旧存档 / 手改配置带入脏值
+  CFG.apiProfiles = (Array.isArray(CFG.apiProfiles) ? CFG.apiProfiles : [])
+    .filter(p => p && typeof p === 'object' && !Array.isArray(p))
+    .map(p => ({
+      id: typeof p.id === 'string' ? p.id : '',
+      name: typeof p.name === 'string' ? p.name.trim().slice(0, 40) : '',
+      apiurl: typeof p.apiurl === 'string' ? p.apiurl.trim() : '',
+      key: typeof p.key === 'string' ? p.key.trim() : '',
+      model: typeof p.model === 'string' ? p.model.trim() : '',
+    }))
+    .filter(p => p.id && p.name)
+    .slice(0, 20);
   S.jbProfileSel = readJbProfiles(CFG.jbProfiles).some(profile => profile.id === CFG.jbActiveProfile)
     ? CFG.jbActiveProfile : '';
   S.limit = 300;
@@ -913,21 +927,31 @@ ${GUIDE}
       call?.function?.name ?? call?.name ?? call?.tool_name ?? call?.tool ?? 'unknown',
     ));
   }
+  /** 0.36.0：提取上游 usage（prompt / completion / total tokens），缺失返回 null（调用方按估算处理）。 */
+  function readUsage(value) {
+    const u = value?.usage;
+    if (!u || typeof u !== 'object') return null;
+    const num = v => (typeof v === 'number' && Number.isFinite(v) && v >= 0) ? v : null;
+    const prompt = num(u.prompt_tokens), completion = num(u.completion_tokens), total = num(u.total_tokens);
+    if (prompt == null && completion == null && total == null) return null;
+    return { prompt: prompt || 0, completion: completion || 0, total: total ?? ((prompt || 0) + (completion || 0)) };
+  }
   function normalizeGenerateReply(value) {
-    if (typeof value === 'string') return { text: value, finish: '', tools: [] };
+    if (typeof value === 'string') return { text: value, finish: '', tools: [], usage: null };
     if (value && typeof value === 'object') {
       const candidates = [value.content, value.text, value.message?.content];
       const text = candidates.find(item => typeof item === 'string') ?? '';
       const finish = String(value.finish_reason ?? value.finishReason ?? value.stop_reason ?? '');
-      return { text, finish, tools: readToolCalls(value) };
+      return { text, finish, tools: readToolCalls(value), usage: readUsage(value) };
     }
-    return { text: String(value ?? ''), finish: '', tools: [] };
+    return { text: String(value ?? ''), finish: '', tools: [], usage: null };
   }
 
-  async function ask(system, user, { format = 'text', retry = false, extraPost = [], maxTokens } = {}) {
+  async function ask(system, user, { format = 'text', retry = false, extraPost = [], maxTokens, bare = false, model } = {}) {
     const th = getTH();
     if (typeof th.generateRaw !== 'function') throw new Error('酒馆助手未就绪或没有 generateRaw 接口，请启用或更新酒馆助手');
-    const layers = resolveJailbreakLayers({ enabled: CFG.jbEnabled !== false, pre: CFG.jbPre, post: CFG.jbPost, extraPost });
+    // bare：健康探针等辅助请求不带破限前置 / 后置，省 tokens 也避免干扰
+    const layers = bare ? { pre: [], post: [] } : resolveJailbreakLayers({ enabled: CFG.jbEnabled !== false, pre: CFG.jbPre, post: CFG.jbPost, extraPost });
     const messages = buildMessages({ system, user, style: CFG.style, pre: layers.pre, post: layers.post, format, retry });
     // 预填充：generateRaw 只返回「续写」部分，不含 prefill 本身，解析前必须拼回去
     const last = messages[messages.length - 1];
@@ -937,7 +961,7 @@ ${GUIDE}
       if (!CFG.apiurl || !CFG.model) throw new Error('请先在「设置」里填写接口地址和模型');
       // 酒馆后端会自动拼接 /chat/completions；地址里再带一遍会 404，这里快速报错并给出改法
       if (/\/chat\/completions\/?$/i.test(CFG.apiurl.trim())) throw new Error('接口地址末尾不需要 /chat/completions：酒馆会自动拼接，请把「接口地址」改成以根路径结尾（例如 https://api.example.com/v1）后重试');
-      cfg.custom_api = { apiurl: CFG.apiurl, key: CFG.key, model: CFG.model, max_tokens: maxTokens || CFG.maxTokens, temperature: CFG.temp };
+      cfg.custom_api = { apiurl: CFG.apiurl, key: CFG.key, model: model || CFG.model, max_tokens: maxTokens || CFG.maxTokens, temperature: CFG.temp };
     }
     logAI.debug('AI 请求', {
       mode: CFG.mode,
@@ -965,10 +989,24 @@ ${GUIDE}
         }),
       ]).finally(() => { if (timer) clearTimeout(timer); });
     } catch (err) {
+      S.usage.fail += 1;
+      refreshApiUsage();
       logAI.error('AI 请求失败', { model: CFG.mode === 'custom' ? CFG.model : '酒馆当前 API', format, retry, error: errMeta(err) });
       throw withUpstreamHint(err);
     }
     const reply = normalizeGenerateReply(raw);
+    // 0.36.0：会话用量统计（usage 缺失时按字符数估算；只累计元信息，不含内容）
+    const usage = S.usage;
+    usage.requests += 1;
+    if (reply.usage) {
+      usage.prompt += reply.usage.prompt;
+      usage.completion += reply.usage.completion;
+      usage.total += reply.usage.total;
+    } else {
+      usage.estimated = true;
+      usage.total += Math.round((messages.reduce((sum, item) => sum + String(item.content || '').length, 0) + reply.text.length) * 0.6);
+    }
+    refreshApiUsage();
     // issue #1 §5：只记 finish_reason / 是否 tool_calls / 工具名 / 文本长度，不记工具参数与正文
     logAI.debug('AI 响应', {
       chars: reply.text.length,
@@ -1466,6 +1504,17 @@ ${GUIDE}
           ${row('API Key', `<input class="nvui-input is-path" name="s_key" type="password" autocomplete="off" value="${esc(c.key)}" placeholder="sk-…">`)}
           ${row('模型', `<input class="nvui-input is-path" name="s_model" list="wbe-models" value="${esc(c.model)}" placeholder="例如 gpt-4o-mini"><datalist id="wbe-models">${c.models.map(m => `<option value="${esc(m)}">`).join('')}</datalist>`)}
           ${c.models.length ? row('已拉取模型', `<select class="nvui-input" name="s_modelpick" aria-label="已拉取的模型"><option value="">从已拉取的 ${c.models.length} 个模型中选择…</option>${c.models.map(m => `<option value="${esc(m)}"${m === c.model ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`) : ''}
+          ${row('接口配置', `<select class="nvui-input" name="s_apiprofile" aria-label="已保存的接口配置"><option value="">选择已保存的接口配置…</option>${c.apiProfiles.map(p => `<option value="${esc(p.id)}">${esc(p.name)}（${esc(p.model || '未设模型')}）</option>`).join('')}</select>`)}
+          <div class="wbe-bar">
+            <input id="wbe-apipname" class="nvui-input is-path" placeholder="配置名称" aria-label="接口配置名称">
+            <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipsave">保存当前</button>
+            <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipapply">应用</button>
+            <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipdel">删除</button>
+            <button type="button" class="nvui-btn is-sm is-secondary" data-a="apiprobe">${ico('fa-heart-pulse')}检测模型可用性</button>
+          </div>
+          <p class="nvui-hint">接口配置保存接口地址 / API Key / 模型，可一键切换；含 Key，不进「配置备份」。检测会对前 10 个模型各发送一次 1-token 真实请求。</p>
+          <p class="nvui-hint" id="wbe-apisum"></p>
+          <div id="wbe-probeout"></div>
           ${row('温度', `<input class="nvui-input is-number" name="s_temp" type="number" step="0.1" min="0" max="2" value="${esc(c.temp)}">`)}
           ${row('最大输出 tokens', `<input class="nvui-input is-number" name="s_max" type="number" step="256" min="256" value="${esc(c.maxTokens)}">`)}
           <p class="nvui-hint">思考型模型建议 ≥ 16384（推理也占输出预算）；不足时 JSON 任务会自动加大预算重试一次</p>
@@ -1547,6 +1596,16 @@ ${GUIDE}
         <button type="button" class="nvui-btn is-sm is-danger" data-a="clearstorage" title="仅清理本编辑器的 API Key 与设置，不影响酒馆其他数据">${ico('fa-trash')}清理编辑器配置</button>
       </div>`;
   }
+  /** 0.36.0：会话 AI 用量一行汇总（仅内存累计，不持久化、不含任何内容）。 */
+  function refreshApiUsage() {
+    if (!root) return;
+    const el = $('#wbe-apisum', root);
+    if (!el.length) return;
+    const u = S.usage;
+    el.text(u.requests || u.fail
+      ? `本次会话：${u.requests} 次请求（失败 ${u.fail}）· tokens ${u.total}${u.estimated ? '（含估算）' : ''}`
+      : '本次会话还没有 AI 请求');
+  }
   function renderSet() {
     const host = $('#wbe-set', root)[0];
     if (!host) return;
@@ -1563,9 +1622,11 @@ ${GUIDE}
       else a.classList.toggle('is-open', prevOpen[a.id]);
     });
     renderLogs();
+    refreshApiUsage();
   }
   function cfgSync(el) {
     const n = el.name;
+    if (n === 's_apiprofile') return; // 只被「应用所选配置」按钮读取，不做同步
     if (n === 's_modelpick') {
       // 下拉选择已拉取的模型：回填输入框并同步持久化，空选项不覆盖手填模型名
       if (!el.value) return;
@@ -4148,6 +4209,86 @@ ${GUIDE}
         $('[data-a=setmodels]', root).prop('disabled', false).html('拉取模型列表');
       }
     },
+    apipsave() {
+      const nameEl = $('#wbe-apipname', root);
+      const name = String(nameEl.val() || '').trim();
+      if (!name) { try { nameEl[0].focus(); } catch { /* 忽略 */ } return toast.warning('先填写配置名称'); }
+      if (!CFG.apiurl && !CFG.key && !CFG.model) return toast.warning('当前没有可保存的接口配置');
+      const existing = CFG.apiProfiles.find(p => p.name === name);
+      const apply = () => {
+        if (existing) {
+          existing.apiurl = CFG.apiurl; existing.key = CFG.key; existing.model = CFG.model;
+        } else {
+          CFG.apiProfiles.push({ id: 'apip:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, apiurl: CFG.apiurl, key: CFG.key, model: CFG.model });
+        }
+        nameEl.val('');
+        saveCfg();
+        renderSet();
+        toast.success(existing ? `已覆盖配置「${name}」` : `已保存配置「${name}」`);
+        logSet.info('保存接口配置', { overwrite: !!existing, hasKey: !!CFG.key });
+      };
+      if (existing) confirmInline(`已存在同名配置「${name}」，覆盖其接口地址 / Key / 模型？`).then(ok => ok && apply());
+      else apply();
+    },
+    apipapply() {
+      const id = $('[name=s_apiprofile]', root).val();
+      const p = CFG.apiProfiles.find(item => item.id === id);
+      if (!p) return toast.warning('先在上方选择要应用的配置');
+      CFG.apiurl = p.apiurl; CFG.key = p.key; CFG.model = p.model;
+      // 模型列表属于接口：切换后清空，避免混用旧接口的模型
+      CFG.models = [];
+      saveCfg();
+      renderSet();
+      refreshAIMeta();
+      $('#wbe-setmsg', root).text(`已应用配置「${p.name}」，请重新「拉取模型列表」`);
+      toast.success(`已应用配置「${p.name}」`);
+      logSet.info('应用接口配置', { name: p.name, hasKey: !!CFG.key });
+    },
+    apipdel() {
+      const id = $('[name=s_apiprofile]', root).val();
+      const p = CFG.apiProfiles.find(item => item.id === id);
+      if (!p) return toast.warning('先在上方选择要删除的配置');
+      confirmInline(`删除接口配置「${p.name}」？（不影响当前接口设置）`, { confirmText: '删除' }).then(ok => {
+        if (!ok) return;
+        CFG.apiProfiles = CFG.apiProfiles.filter(item => item.id !== id);
+        saveCfg();
+        renderSet();
+        toast.success(`已删除配置「${p.name}」`);
+        logSet.info('删除接口配置', { name: p.name });
+      });
+    },
+    async apiprobe(el) {
+      const models = (CFG.models || []).slice(0, 10);
+      const out = $('#wbe-probeout', root);
+      if (!models.length) return toast.warning('先「拉取模型列表」再检测');
+      // 当前模型排最前，随后按列表顺序；每个模型一次 1-token 真实请求
+      const ordered = [CFG.model, ...models.filter(m => m !== CFG.model)].filter(Boolean).slice(0, 10);
+      el.prop('disabled', true);
+      out.html(`<div class="wbe-card"><p class="nvui-hint wbe-my-1"><span class="nvui-spinner" aria-hidden="true"></span> 检测中（0/${ordered.length}）…</p></div>`);
+      const rows = [];
+      try {
+        for (let i = 0; i < ordered.length; i++) {
+          const m = ordered[i];
+          const t0 = Date.now();
+          let label = '', cls = 'is-success', detail = '';
+          try {
+            await askOnce('你是探测助手。', '只回复：OK', { bare: true, maxTokens: 16, model: m });
+            label = `可用（${((Date.now() - t0) / 1000).toFixed(1)}s）`;
+          } catch (err) {
+            const msg = String(err?.message || err);
+            const core = msg.split('（上游接口暂时不可用')[0].split('（鉴权失败')[0].split('（配额')[0].split('（模型不存在')[0];
+            if (/401|403|unauthorized|invalid[ _-]?(api[ _-]?)?key|invalid token/i.test(core)) { label = '鉴权失败'; cls = 'is-danger'; }
+            else if (/insufficient_quota|quota|余额|balance|billing/i.test(core)) { label = '配额 / 余额不足'; cls = 'is-danger'; }
+            else if (TRANSIENT_ERROR.test(core)) { label = '上游不可用'; cls = 'is-warn'; }
+            else { label = '失败'; cls = 'is-warn'; }
+            detail = core.slice(0, 80);
+          }
+          rows.push(`<div class="wbe-ln"><span class="nvui-badge ${cls}">${esc(label)}</span> <b>${esc(m)}</b>${detail ? ` <span class="nvui-muted">${esc(detail)}</span>` : ''}</div>`);
+          out.html(`<div class="wbe-card"><p class="nvui-hint wbe-my-1">对前 ${ordered.length} 个模型各发送一次 1-token 真实请求：</p>${rows.join('')}${i + 1 < ordered.length ? `<p class="nvui-hint wbe-my-1"><span class="nvui-spinner" aria-hidden="true"></span> 检测中（${i + 1}/${ordered.length}）…</p>` : ''}</div>`);
+        }
+        logSet.info('模型可用性检测完成', { probed: ordered.length });
+      } finally { el.prop('disabled', false); }
+    },
     async settest(el) {
       $('#wbe-setmsg', root).text('测试中…');
       const btn = el && el.prop ? el : $('[data-a=settest]', root);
@@ -5080,13 +5221,14 @@ ${GUIDE}
       ev.preventDefault();
       this.click();
     });
-    root.on('keydown', '#wbe-jbpreset-name, #wbe-jbpreset-rename, #wbe-jbprofile-name, #wbe-jbprofile-renameinput', function (ev) {
+    root.on('keydown', '#wbe-jbpreset-name, #wbe-jbpreset-rename, #wbe-jbprofile-name, #wbe-jbprofile-renameinput, #wbe-apipname', function (ev) {
       if (ev.isComposing || ev.key !== 'Enter' || ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey) return;
       const action = {
         'wbe-jbpreset-name': 'jbsaveconfirm',
         'wbe-jbpreset-rename': 'jbrenameconfirm',
         'wbe-jbprofile-name': 'jbsaveprofileconfirm',
         'wbe-jbprofile-renameinput': 'jbrenameprofileconfirm',
+        'wbe-apipname': 'apipsave',
       }[this.id];
       if (!action) return;
       ev.preventDefault();

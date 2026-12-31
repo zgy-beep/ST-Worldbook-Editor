@@ -466,7 +466,8 @@ test('0.17.0 jailbreak enable switch gates pre/post but keeps retry reinforcemen
     assert.ok(editor.includes(token),'缺少 '+token);
   }
   assert.match(editor,/CFG\.jbEnabled = CFG\.jbEnabled !== false;/);
-  assert.match(editor,/const layers = resolveJailbreakLayers\(\{ enabled: CFG\.jbEnabled !== false, pre: CFG\.jbPre, post: CFG\.jbPost, extraPost \}\);/);
+  assert.match(editor,/const layers = bare \? \{ pre: \[\], post: \[\] \} : resolveJailbreakLayers\(\{ enabled: CFG\.jbEnabled !== false, pre: CFG\.jbPre, post: CFG\.jbPost, extraPost \}\);/);
+  assert.ok(editor.includes('bare ? { pre: [], post: [] }'), 'bare 应跳过破限层');
   assert.match(editor,/if \(el\.id === 'wbe-jbenabled'\)/);
   assert.match(editor,/syncJbEnabledUi\(\);/);
 });
@@ -847,7 +848,7 @@ test('0.33.0 rows and panel forms are keyboard operable',()=>{
   const dataAKey=editor.match(/root\.on\('keydown', '\[data-a\]', function \(ev\) \{[\s\S]*?\n    \}\);/)?.[0] || '';
   assert.match(dataAKey,/this\.matches\('button, a, input, select, textarea'\)/);
   assert.match(dataAKey,/this\.click\(\)/);
-  const enter=editor.match(/root\.on\('keydown', '#wbe-jbpreset-name, #wbe-jbpreset-rename, #wbe-jbprofile-name, #wbe-jbprofile-renameinput', function \(ev\) \{[\s\S]*?\n    \}\);/)?.[0] || '';
+  const enter=editor.match(/root\.on\('keydown', '#wbe-jbpreset-name, #wbe-jbpreset-rename, #wbe-jbprofile-name, #wbe-jbprofile-renameinput, #wbe-apipname', function \(ev\) \{[\s\S]*?\n    \}\);/)?.[0] || '';
   assert.match(enter,/ev\.isComposing \|\| ev\.key !== 'Enter'/);
   for(const token of ["'wbe-jbpreset-name': 'jbsaveconfirm'","'wbe-jbpreset-rename': 'jbrenameconfirm'","'wbe-jbprofile-name': 'jbsaveprofileconfirm'","'wbe-jbprofile-renameinput': 'jbrenameprofileconfirm'"]) assert.ok(enter.includes(token),'Enter 提交映射缺少 '+token);
   for(const id of ['wbe-jbpreset-name','wbe-jbpreset-rename','wbe-jbprofile-name','wbe-jbprofile-renameinput']) {
@@ -951,6 +952,59 @@ test('0.35.4 default max tokens is raised for thinking models with one-time migr
   assert.match(runtime,/migrateTokenDefaults\(settings\)/);
   const editor=read('src/Worldbook-Editor.js');
   assert.ok(editor.includes('思考型模型建议 ≥ 16384（推理也占输出预算）；不足时 JSON 任务会自动加大预算重试一次'));
+});
+
+test('0.36.0 api profiles, health probe and session usage are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const runtime=read('src/runtime.js');
+  assert.match(runtime,/apiProfiles: \[\],/);
+  // 初始化清洗：形状过滤 + 上限
+  assert.match(editor,/CFG\.apiProfiles = \(Array\.isArray\(CFG\.apiProfiles\) \? CFG\.apiProfiles : \[\]\)/);
+  assert.match(editor,/\.filter\(p => p\.id && p\.name\)/);
+  assert.match(editor,/\.slice\(0, 20\);/);
+  // setHTML 接口配置块
+  assert.ok(editor.includes('name="s_apiprofile" aria-label="已保存的接口配置"'));
+  assert.ok(editor.includes('<input id="wbe-apipname" class="nvui-input is-path" placeholder="配置名称" aria-label="接口配置名称">'));
+  for(const a of ['apipsave','apipapply','apipdel','apiprobe']) assert.ok(editor.includes('data-a="'+a+'"'),'设置页缺少 '+a);
+  assert.ok(editor.includes('<p class="nvui-hint" id="wbe-apisum"></p>'));
+  assert.ok(editor.includes('<div id="wbe-probeout"></div>'));
+  // cfgSync 不把接口配置下拉当普通设置同步
+  const cfg=editor.match(/function cfgSync\(el\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(cfg,/if \(n === 's_apiprofile'\) return;/);
+  // 保存 / 应用 / 删除动作
+  const save=editor.match(/apipsave\(\) \{[\s\S]*?\n    \},/)?.[0] || '';
+  assert.match(save,/const existing = CFG\.apiProfiles\.find\(p => p\.name === name\);/);
+  assert.match(save,/id: 'apip:' \+ Date\.now\(\)\.toString\(36\)/);
+  assert.ok(save.includes('confirmInline(`已存在同名配置'),'同名覆盖应走内联确认');
+  assert.match(save,/saveCfg\(\);/);
+  const apply=editor.match(/apipapply\(\) \{[\s\S]*?\n    \},/)?.[0] || '';
+  assert.match(apply,/CFG\.apiurl = p\.apiurl; CFG\.key = p\.key; CFG\.model = p\.model;/);
+  assert.match(apply,/CFG\.models = \[\];/);
+  assert.match(apply,/已应用配置/);
+  const del=editor.match(/apipdel\(\) \{[\s\S]*?\n    \},/)?.[0] || '';
+  assert.ok(del.includes('confirmInline(`删除接口配置'),'删除应走内联确认');
+  assert.match(del,/CFG\.apiProfiles = CFG\.apiProfiles\.filter\(item => item\.id !== id\);/);
+  // 健康探针：bare 探测 + 分类
+  const probe=editor.match(/async apiprobe\(el\) \{[\s\S]*?\n    \},/)?.[0] || '';
+  assert.match(probe,/askOnce\('你是探测助手。', '只回复：OK', \{ bare: true, maxTokens: 16, model: m \}\)/);
+  assert.match(probe,/\[CFG\.model, \.\.\.models\.filter\(m => m !== CFG\.model\)\]\.filter\(Boolean\)\.slice\(0, 10\)/);
+  for(const label of ['鉴权失败','配额 / 余额不足','上游不可用','失败']) assert.ok(probe.includes(label),'探针缺少分类 '+label);
+  assert.match(probe,/finally \{ el\.prop\('disabled', false\); \}/);
+  // ask 支持 bare / model / 用量统计
+  assert.match(editor,/\{ format = 'text', retry = false, extraPost = \[\], maxTokens, bare = false, model \} = \{\}/);
+  assert.match(editor,/model: model \|\| CFG\.model,/);
+  assert.match(editor,/function readUsage\(value\)/);
+  assert.match(editor,/usage: readUsage\(value\)/);
+  assert.match(editor,/S\.usage\.fail \+= 1;/);
+  assert.match(editor,/usage\.estimated = true;/);
+  assert.match(editor,/refreshApiUsage\(\);/);
+  const usageFn=editor.match(/function refreshApiUsage\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(usageFn,/\$\('#wbe-apisum', root\)/);
+  assert.match(usageFn,/本次会话：/);
+  assert.match(editor,/renderLogs\(\);\s*\n\s*refreshApiUsage\(\);\s*\n  \}\s*\n  function cfgSync\(el\) \{/);
+  // Enter 提交：apipname -> apipsave（0.33.0 守卫已覆盖选择器行）
+  const enter=editor.match(/root\.on\('keydown', '#wbe-jbpreset-name[\s\S]*?\n    \}\);/)?.[0] || '';
+  assert.match(enter,/'wbe-apipname': 'apipsave',/);
 });
 
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{

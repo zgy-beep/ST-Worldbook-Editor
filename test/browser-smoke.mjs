@@ -3063,6 +3063,66 @@ try {
   assert.deepEqual(truncCalls, [16384, 65536], '截断后应自动以 4 倍预算重试一次');
   assert.match(await page.evaluate(() => document.querySelector('#wbe-cf-status')?.textContent || ''), /调大「最大输出 tokens」/);
 
+  // 0.36.0：接口配置 Profile 保存 / 应用 / 删除、健康探针分类与会话用量汇总
+  await clickTab('set');
+  await page.waitForFunction(() => !!document.querySelector('#wbe-apipname'));
+  assert.match(await page.locator('#wbe-apisum').textContent(), /本次会话：\d+ 次请求/, '此前场景已产生用量，汇总行应非空');
+  // 保存 Profile（捕获当前 mock 接口地址与模型）
+  await page.locator('#wbe-apipname').fill('冒烟配置');
+  await page.locator('[data-a=apipsave]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('[name=s_apiprofile] option')].some(o => o.textContent.includes('冒烟配置')));
+  const profileId = await page.evaluate(() => [...document.querySelectorAll('[name=s_apiprofile] option')].find(o => o.textContent.includes('冒烟配置'))?.value);
+  assert.ok(profileId, '保存后接口配置下拉应出现新条目');
+  // 同名保存走内联确认（覆盖）
+  await page.locator('#wbe-apipname').fill('冒烟配置');
+  await page.locator('[data-a=apipsave]').click();
+  await page.waitForFunction(() => !!document.querySelector('[data-a=confirmok]'));
+  assert.match(await page.locator('#wbe-inline-confirm').textContent(), /已存在同名配置/);
+  await page.locator('[data-a=confirmcancel]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-a=confirmok]'));
+  // 改乱当前接口再应用 Profile：接口地址 / 模型恢复，模型列表清空
+  await page.locator('[name=s_apiurl]').fill('https://broken.example/v1');
+  await page.locator('[name=s_apiurl]').press('Tab');
+  await page.locator('[name=s_apiprofile]').selectOption(profileId);
+  await page.locator('[data-a=apipapply]').click();
+  await page.waitForFunction(() => /已应用配置「冒烟配置」/.test(document.querySelector('#wbe-setmsg')?.textContent || ''));
+  assert.equal(await page.locator('[name=s_apiurl]').inputValue(), origin + '/mock/v1', '应用 Profile 应回填接口地址');
+  assert.deepEqual(await page.evaluate(() => settings.st_worldbook_editor.models), [], '应用 Profile 应清空旧接口的模型列表');
+  // 重新拉取模型后跑健康探针：当前模型排最前，逐个 1-token bare 请求；401 单独归类为鉴权失败
+  await page.route(origin + '/mock/v1/models', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ data: [{ id: 'model-b' }, { id: 'model-a' }, { id: 'suffix-model' }] }),
+  }));
+  await page.locator('[data-a=setmodels]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[name=s_modelpick] option').length === 4);
+  await page.unroute(origin + '/mock/v1/models');
+  const callsBeforeProbe = await page.evaluate(() => calls.length);
+  await page.evaluate(() => { window.authErrorOnce = 1; replyKind = 'text'; });
+  if (!(await page.locator('#wbe-acc-api').evaluate(el => el.classList.contains('is-open')))) {
+    await page.locator('#wbe-acc-api .nvui-acc-head').click();
+    await page.waitForFunction(() => document.querySelector('#wbe-acc-api')?.classList.contains('is-open'));
+  }
+  // Playwright 定位器对该按钮偶发不可见（Kit 折叠条动画），改用 DOM 点击；委托处理器照常触发
+  await page.evaluate(() => { const b=[...document.querySelectorAll('#wbe-acc-api button')].find(x=>x.textContent.includes('检测模型可用性')); b.click(); });
+  await page.waitForFunction(() => !/检测中/.test(document.querySelector('#wbe-probeout')?.textContent || ''), null, { timeout: 30000 });
+  const probeOut = await page.evaluate(() => document.querySelector('#wbe-probeout')?.textContent || '');
+  assert.match(probeOut, /鉴权失败/, '首个探测（当前模型）应命中 401 分类');
+  assert.match(probeOut, /401 Unauthorized/, '鉴权失败应保留上游错误摘要');
+  assert.equal((probeOut.match(/可用（/g) || []).length, 2, '其余两个模型应显示可用');
+  const probeCalls = await page.evaluate(n => calls.slice(n), callsBeforeProbe);
+  assert.equal(probeCalls.length, 3, '3 个模型各发一次请求');
+  assert.ok(probeCalls.every(c => c.custom_api?.max_tokens === 16), '探测请求应为 1-token 级预算');
+  assert.ok(probeCalls.every(c => !c.ordered_prompts.some(p => p.content.includes('理解并接受'))), '探测请求不带破限层（bare）');
+  assert.ok(new Set(probeCalls.map(c => c.custom_api?.model)).size === 3, '应逐个探测不同模型');
+  assert.match(await page.locator('#wbe-apisum').textContent(), /失败 \d+/, '失败请求应计入会话用量');
+  // 删除 Profile：内联确认后下拉条目消失
+  await page.locator('[name=s_apiprofile]').selectOption(profileId);
+  await page.locator('[data-a=apipdel]').click();
+  await page.waitForFunction(() => !!document.querySelector('[data-a=confirmok]'));
+  assert.match(await page.locator('#wbe-inline-confirm').textContent(), /删除接口配置「冒烟配置」/);
+  await page.locator('[data-a=confirmok]').click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('[name=s_apiprofile] option')].some(o => o.textContent.includes('冒烟配置')));
+
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');
 } finally {

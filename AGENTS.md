@@ -382,6 +382,16 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **接口配置 Profile、模型健康探针与会话用量统计（0.36.0，2026-12-31）**：`CFG.apiProfiles`（上限 20，初始化形状清洗，含 Key 不进配置备份）；
+  设置页新增接口配置下拉 + 名称输入 + 保存（`apipsave`，同名覆盖走 `confirmInline`）/ 应用（`apipapply`，写 apiurl/key/model 并清空 `CFG.models` 提示重新拉取）/ 删除（`apipdel`，内联确认）；
+  `#wbe-apipname` Enter 提交保存；新增「检测模型可用性」（`apipprobe`）：当前模型排最前，对前 10 个已拉取模型各发一次 `askOnce(..., { bare: true, maxTokens: 16, model: m })`，
+  分类「可用（耗时）/ 鉴权失败 / 配额 / 余额不足 / 上游不可用 / 失败」+ 80 字上游摘要，逐个更新 `#wbe-probeout`；
+  `ask()` 新增 `bare`（跳过破限层）与 `model`（覆盖 `custom_api.model`）选项；成功路径按上游 usage 累计（缺失按字符数 ×0.6 估算并标记 `estimated`），失败路径计 `S.usage.fail`；
+  `refreshApiUsage()` 渲染 `#wbe-apisum`（仅内存，不持久化、不含内容），`renderSet` 末尾刷新；`cfgSync` 跳过 `s_apiprofile`（只被应用按钮读取）。
+  测试：`ui-contract` 0.36.0 守卫（apiProfiles 清洗、设置页块、四个动作、探针分类、bare/model/用量统计、Enter 映射）、
+  冒烟新增 Profile 保存 / 同名确认取消 / 应用回填与清空模型 / 探针 401 分类与 bare 断言 / 用量失败计数 / 删除确认；测试总数 212。
+  变异验证 3 项全部捕获（应用不清空模型列表、估算标记失效、探针不带 bare）。
+  **冒烟坑**：Playwright `locator.click` 对折叠条内的探针按钮偶发不可见（Kit 动画期），改用 `page.evaluate` 内 `el.click()` 触发委托处理器。
 - **最大输出 tokens 默认值提升并一次性迁移（0.35.4，2026-12-31）**：`DEFAULT_SETTINGS.maxTokens` 4096 → 16384；
   新增 `settingsVersion: 0` 与 `migrateTokenDefaults`（`src/runtime.js`，在 `getSettings` 迁移链中调用）：
   版本 < 2 时把仍等于 4096 的值提升到 16384 并写 `settingsVersion = 2`，只迁移一次（用户改回 4096 不再被改）；设置页字段下方加建议提示。
