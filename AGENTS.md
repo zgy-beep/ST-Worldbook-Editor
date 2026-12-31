@@ -388,6 +388,10 @@ npm run test:browser
   预设面板 `saveJbPresetDraft` / `updateJbPresetFromPending` / `renameJbPreset` / `confirmJbImport` / `confirmJbBundleImport` / `deleteJbPreset` / `cancelJbPresetPanel` 与命名配置面板 `saveJbProfileDraft` / `updateJbProfileFromPending` / `renameJbProfileFromUi` / `deleteJbProfileFromUi` / `cancelJbProfilePanel` 的成功 / 取消 / 错误关闭路径统一归还焦点（删除类先刷新下拉禁用状态再归还，以便正确回退）。
   测试：`ui-contract` 0.32.0 守卫（确认条触发元素捕获 / alertdialog / 聚焦与归还、`focusJbControl` 禁用过滤、两套 focus 映射、两个 close 辅助函数、各关闭函数按原模式调用）、冒烟在日志清空场景断言确认条角色 / 聚焦确认按钮 / 确认后回到触发按钮，并在破限页覆盖预设保存 → 重命名 → 取消删除 → 删除后回退下拉、命名配置保存 → 重命名 → 取消删除 → 删除后回退下拉；测试总数 204。
   变异验证 13 项全部捕获（不聚焦确认按钮、不记录触发元素、结算不归还、新确认不先结算旧确认、缺 alertdialog、忽略禁用判断、两个 close 不归还、配置删除回退错下拉、删除预设用错模式、配置重命名模式写错、无变化不归还、删除错误分支不归还）；首次「删除预设用错模式」因懒匹配命中错误分支的 `closeJbPresetPanel(mode)` 漏检，守卫改为匹配 `closeJbPresetPanel(mode);\n toast.success(` 后捕获。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置）：设置页清空日志内联确认声明 `role="alertdialog"` / `aria-label="确认操作"` 且聚焦确认按钮，取消后焦点回到「清空日志」
+  （确认后宿主 NVUI 吐司层 `#nvui-api-toast-layer` 接管焦点，属宿主行为）；预设保存 → 焦点「保存为自定义预设」、重命名 → 「重命名自定义预设」、删除确认聚焦确认删除、取消 → 「删除自定义预设」、删除后按钮禁用回退预设下拉；
+  命名配置保存 → 「保存当前为配置」、重命名 → 「重命名配置」、删除取消 → 「删除配置」、删除后回退配置下拉；恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+  **实机验收坑**：诊断日志折叠卡会随 Kit 布局持久化保持展开，脚本要先判断 `is-open` 再决定是否点标题；确认后若动作弹 NVUI 吐司，宿主吐司层会抢走焦点，该路径改断言业务结果而非焦点。
 - **破限消息卡片足部短状态提示（0.31.0，2026-12-31）**：`src/ai-prompts.js` 新增纯函数 `describeMessageNote(entry)`（消费 `scanRegion` entry，不读 UI 状态）：
   dropped 按 `reason` 给 `不会发送：内容为空 / 内容不是文本 / 条目不是对象`；accepted → `实际按 user 发送，自动加「（上一轮回复）」前缀`；prefill → `移到请求最末，模型从这里直接续写`；
   downgraded → `原为 X，降级为 system 发送`；其余 `原样发送（role）`。
