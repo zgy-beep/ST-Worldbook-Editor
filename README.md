@@ -4,7 +4,17 @@
 
 本扩展不再要求把整段脚本粘贴进酒馆助手的脚本库。它通过 `manifest.json` 声明入口、样式和生命周期钩子，可由 SillyTavern 扩展管理器安装；界面与运行时资源全部随扩展本地提供，不依赖网络 CDN。
 
-当前版本：`0.32.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+当前版本：`0.33.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+
+## 0.33.0 键盘可达性：列表行操作与面板 Enter 提交
+
+- **条目行键盘操作**：`#wbe-items .wbe-row` 增加 `tabindex="0"` 与 `aria-current`；聚焦行后 Enter / 空格选中条目，
+  方向键 / Home / End 在行间移动焦点；行内复选框、开关、拖拽把手等交互控件不触发行选中。
+- **可点击行激活**：体检问题行（`.wbe-hrow`）、触发命中行（`.wbe-hitrow`）、审查矛盾行（`.wbe-audit-tr`）增加 `tabindex="0" role="button"`，
+  非原生按钮的 `[data-a]` 元素统一支持 Enter / 空格激活。
+- **面板 Enter 提交**：预设保存 / 重命名与命名配置保存 / 重命名的名称输入框按 Enter（非输入法组合、无修饰键）触发对应主按钮；
+  校验失败时输入框标 `aria-invalid="true"` 且焦点留在输入框。
+- **焦点环**：新增 `.wbe-row / .wbe-hrow / .wbe-hitrow / .wbe-audit-tr:focus-visible` 样式，复用 Kit 焦点环令牌。
 
 ## 0.32.0 内联确认与破限面板的键盘焦点管理
 
@@ -13,6 +23,11 @@
 - **面板焦点归还**：预设与命名配置面板保存 / 更新 / 重命名 / 导入 / 删除 / 取消关闭后，焦点回到对应触发按钮
   （`focusJbControl` 在目标禁用或隐藏时回退到预设 / 配置下拉，例如删除后按钮随内置预设选中而禁用）。
 - 抽出 `returnJbPresetFocus` / `closeJbPresetPanel` / `returnJbProfileFocus` / `closeJbProfilePanel`，所有关闭路径统一走它们。
+- **实机验收**：本机 SillyTavern 1.19.0（`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置）只读验证：
+  设置页清空日志内联确认声明 `role="alertdialog"` / `aria-label="确认操作"` 并聚焦确认按钮，取消后焦点回到「清空日志」按钮
+  （确认后由宿主 NVUI 吐司层 `#nvui-api-toast-layer` 接管焦点，属宿主行为）；预设保存后焦点回到「保存为自定义预设」、重命名后回到「重命名自定义预设」、
+  删除确认聚焦确认删除、取消回到「删除自定义预设」、删除后按钮因内置预设选中而禁用，焦点回退到预设下拉；命名配置保存 / 重命名 / 取消删除同样回到对应按钮，
+  删除后回退到配置下拉；恢复原始设置后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
 
 ## 0.31.0 破限消息卡片足部短状态提示
 

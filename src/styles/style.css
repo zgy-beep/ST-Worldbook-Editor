@@ -1,5 +1,5 @@
 /**
- * 世界书编辑器 v0.32.0 · 业务样式
+ * 世界书编辑器 v0.33.0 · 业务样式
  * ------------------------------------------------------------------
  * 设计基底：本地 SillyTavern NVUI Kit v2.8.0。
  * 顶部 @import 必须位于所有业务规则之前（README §2.1.1）。
@@ -373,6 +373,15 @@
 #wbe-overlay .wbe-jbmsg-head .wbe-jbstate {
     flex: 0 0 auto;
     margin-right: 0;
+}
+
+/* 0.33.0：自定义可点击行（条目 / 体检问题 / 触发命中 / 审查矛盾）的键盘焦点环 */
+#wbe-overlay .wbe-row:focus-visible,
+#wbe-overlay .wbe-hrow:focus-visible,
+#wbe-overlay .wbe-hitrow:focus-visible,
+#wbe-overlay .wbe-audit-tr:focus-visible {
+    outline: var(--nvui-focus-ring-w) solid var(--nvui-focus-ring-color);
+    outline-offset: var(--nvui-focus-ring-offset);
 }
 
 /* 卡片足部短状态（0.31.0）：与头部徽标同源，长解释集中在页面底部规则卡 */
