@@ -6,6 +6,16 @@
 
 当前版本：`0.32.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
 
+## 0.33.0 键盘可达性：列表行操作与面板 Enter 提交
+
+- **条目行键盘操作**：`#wbe-items .wbe-row` 增加 `tabindex="0"` 与 `aria-current`；聚焦行后 Enter / 空格选中条目，
+  方向键 / Home / End 在行间移动焦点；行内复选框、开关、拖拽把手等交互控件不触发行选中。
+- **可点击行激活**：体检问题行（`.wbe-hrow`）、触发命中行（`.wbe-hitrow`）、审查矛盾行（`.wbe-audit-tr`）增加 `tabindex="0" role="button"`，
+  非原生按钮的 `[data-a]` 元素统一支持 Enter / 空格激活。
+- **面板 Enter 提交**：预设保存 / 重命名与命名配置保存 / 重命名的名称输入框按 Enter（非输入法组合、无修饰键）触发对应主按钮；
+  校验失败时输入框标 `aria-invalid="true"` 且焦点留在输入框。
+- **焦点环**：新增 `.wbe-row / .wbe-hrow / .wbe-hitrow / .wbe-audit-tr:focus-visible` 样式，复用 Kit 焦点环令牌。
+
 ## 0.32.0 内联确认与破限面板的键盘焦点管理
 
 - **内联确认**：`confirmInline` 渲染 `.nvui-alert` 时声明 `role="alertdialog" aria-label="确认操作"`，出现后立即聚焦确认按钮；

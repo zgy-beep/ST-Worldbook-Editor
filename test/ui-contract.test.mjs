@@ -830,6 +830,34 @@ test('0.32.0 inline confirm and jailbreak panels manage keyboard focus',()=>{
   assert.match(bodyOf('updateJbProfileFromPending'), /closeJbProfilePanel\('update'\);\s*\n\s*syncJbProfileUi\(\);/);
 });
 
+test('0.33.0 rows and panel forms are keyboard operable',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const css=read('src/styles/style.css');
+  assert.ok(editor.includes('data-uid="${esc(e.uid)}" tabindex="0" aria-current='));
+  assert.match(editor,/r\.setAttribute\('aria-current', on \? 'true' : 'false'\)/);
+  assert.ok(editor.includes('class="wbe-hrow" data-a="goto" data-u="${esc(u)}" tabindex="0" role="button"'));
+  assert.ok(editor.includes('class="wbe-hitrow ${(TYPE[hit.type] || [])[1] || \'\'}" data-a="goto" data-u="${esc(hit.uid)}" tabindex="0" role="button"'));
+  assert.ok(editor.includes('class="wbe-audit-tr" data-a="auditjump" data-id="${esc(conflict.id)}" tabindex="0" role="button"'));
+  const rowKey=editor.match(/root\.on\('keydown', '\.wbe-row', function \(ev\) \{[\s\S]*?\n    \}\);/)?.[0] || '';
+  assert.match(rowKey,/t\.closest\('input, button, select, textarea, label, \.wbe-grip'\)/);
+  assert.match(rowKey,/ev\.key === 'Enter' \|\| ev\.key === ' '/);
+  assert.match(rowKey,/select\(\+\$\(this\)\.data\('uid'\)\)/);
+  assert.match(rowKey,/ev\.key === 'ArrowDown' \|\| ev\.key === 'ArrowUp' \|\| ev\.key === 'Home' \|\| ev\.key === 'End'/);
+  assert.match(rowKey,/next\.focus\(\)/);
+  const dataAKey=editor.match(/root\.on\('keydown', '\[data-a\]', function \(ev\) \{[\s\S]*?\n    \}\);/)?.[0] || '';
+  assert.match(dataAKey,/this\.matches\('button, a, input, select, textarea'\)/);
+  assert.match(dataAKey,/this\.click\(\)/);
+  const enter=editor.match(/root\.on\('keydown', '#wbe-jbpreset-name, #wbe-jbpreset-rename, #wbe-jbprofile-name, #wbe-jbprofile-renameinput', function \(ev\) \{[\s\S]*?\n    \}\);/)?.[0] || '';
+  assert.match(enter,/ev\.isComposing \|\| ev\.key !== 'Enter'/);
+  for(const token of ["'wbe-jbpreset-name': 'jbsaveconfirm'","'wbe-jbpreset-rename': 'jbrenameconfirm'","'wbe-jbprofile-name': 'jbsaveprofileconfirm'","'wbe-jbprofile-renameinput': 'jbrenameprofileconfirm'"]) assert.ok(enter.includes(token),'Enter 提交映射缺少 '+token);
+  for(const id of ['wbe-jbpreset-name','wbe-jbpreset-rename','wbe-jbprofile-name','wbe-jbprofile-renameinput']) {
+    const m=editor.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0] || '';
+    assert.ok(m.includes(`\${ui.error ? ' aria-invalid="true"' : ''}`), id+' 应在错误时标 aria-invalid');
+  }
+  for(const sel of ['.wbe-row:focus-visible','.wbe-hrow:focus-visible','.wbe-hitrow:focus-visible','.wbe-audit-tr:focus-visible']) assert.ok(css.includes('#wbe-overlay '+sel),'缺少焦点环 '+sel);
+  assert.match(css,/outline: var\(--nvui-focus-ring-w\) solid var\(--nvui-focus-ring-color\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

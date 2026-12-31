@@ -382,6 +382,14 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **键盘可达性：列表行操作与面板 Enter 提交（0.33.0，2026-12-31）**：条目行 `.wbe-row` 加 `tabindex="0"` 与 `aria-current`（`updateRowSelection` 同步所有行的类与属性）；
+  委托 `root.on('keydown', '.wbe-row', ...)` 忽略内部 `input / button / select / textarea / label / .wbe-grip`，Enter / 空格 `select(uid)`，方向键 / Home / End 在 `#wbe-items .wbe-row` 间移动焦点；
+  `.wbe-hrow` / `.wbe-hitrow` / `.wbe-audit-tr` 加 `tabindex="0" role="button"`，通用 `root.on('keydown', '[data-a]', ...)` 跳过原生控件后 Enter / 空格 `this.click()`；
+  名称输入框 `#wbe-jbpreset-name / #wbe-jbpreset-rename / #wbe-jbprofile-name / #wbe-jbprofile-renameinput` 的 Enter（排除 `isComposing` 与修饰键）按映射触发 `jbsaveconfirm / jbrenameconfirm / jbsaveprofileconfirm / jbrenameprofileconfirm`；
+  校验失败时输入框输出 `aria-invalid="true"`；`style.css` 新增四类可点击行的 `:focus-visible` 焦点环（复用 `--nvui-focus-ring-*` 令牌）。
+  测试：`ui-contract` 0.33.0 守卫（行与三类可点击行属性、`updateRowSelection`、行 keydown 的内部控件忽略 / 选中 / 方向键、通用 `[data-a]` keydown、Enter 提交映射与输入法判断、四个输入框 `aria-invalid`、CSS 焦点环）、冒烟覆盖条目行 ArrowDown / End / Home / Enter 选中与编辑区同步、`aria-current` 唯一、工具页探针命中行 Enter 跳转选中、面板空名称 Enter 提交错误 `aria-invalid` 与焦点保留、有效 Enter 保存预设 / 重命名 / 保存命名配置及清理；测试总数 205。
+  变异验证 14 项全部捕获（行不可 Tab、`aria-current` 不更新、Enter 不选中、方向键不移焦点、不忽略内部控件、通用 data-a 不跳过原生按钮 / 不触发 click、问题行不可 Tab、命中行缺 role、矛盾行不可 Tab、Enter 映射写错、不判断输入法、不标 `aria-invalid`、缺焦点环样式）。
+  **冒烟坑**：移动端选中条目 / 命中行跳转会加 `#wbe-md.show-edit` 隐藏列表，测试后要移除 `show-edit` 再让后续场景点列表行。
 - **内联确认与破限面板的键盘焦点管理（0.32.0，2026-12-31）**：`confirmInline` 捕获触发元素到 `inlineConfirmReturn`，`.nvui-alert` 加 `role="alertdialog" aria-label="确认操作"` 并聚焦 `confirmok`；
   新确认到来先 `settleInlineConfirm(false)` 再展示；`settleInlineConfirm` 结算后仅当触发元素 `isConnected && !disabled && offsetParent !== null` 时 `back.focus()` 归还焦点。
   新增 `focusJbControl(sel, fallback)`（过滤禁用 / 隐藏，回退到下拉）、`returnJbPresetFocus(mode)`（delete / rename / import / bundle / save 对应触发按钮，回退 `#wbe-jbpreset`）、`closeJbPresetPanel(mode)`、`returnJbProfileFocus(mode)`（delete / rename / save，回退 `#wbe-jbprofile`）、`closeJbProfilePanel(mode)`；

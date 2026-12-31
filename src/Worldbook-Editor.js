@@ -1645,7 +1645,7 @@ ${GUIDE}
     $('#wbe-hsum', root).text(h.length ? `${h.length} 项关注` : '无明显问题');
     const badgeMap = { danger: 'is-danger', warn: 'is-warn', info: 'is-info' };
     healthBox.html(`<p class="nvui-hint">启用 ${on.length} 条，合计约 ${sum(on)} tokens；其中常驻约 ${sum(on.filter(e => A.type(e) === 'constant'))} tokens。点击问题可跳转到对应条目。</p>` +
-      (h.length ? h.slice(0, 80).map(([u, m, n, lvl]) => `<div class="wbe-hrow" data-a="goto" data-u="${esc(u)}"><span class="nvui-badge ${badgeMap[lvl] || 'is-warn'}">${lvl === 'danger' ? '严重' : lvl === 'warn' ? '警告' : '提示'}</span> <b>${esc(n)}</b> <span class="nvui-muted">${esc(m)}</span></div>`).join('') + (h.length > 80 ? `<p class="nvui-hint">还有 ${h.length - 80} 条未显示</p>` : '') : '<div class="nvui-alert is-success"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span>没有发现明显问题</span></div>'));
+      (h.length ? h.slice(0, 80).map(([u, m, n, lvl]) => `<div class="wbe-hrow" data-a="goto" data-u="${esc(u)}" tabindex="0" role="button"><span class="nvui-badge ${badgeMap[lvl] || 'is-warn'}">${lvl === 'danger' ? '严重' : lvl === 'warn' ? '警告' : '提示'}</span> <b>${esc(n)}</b> <span class="nvui-muted">${esc(m)}</span></div>`).join('') + (h.length > 80 ? `<p class="nvui-hint">还有 ${h.length - 80} 条未显示</p>` : '') : '<div class="nvui-alert is-success"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span>没有发现明显问题</span></div>'));
     renderConflicts();
     if ($('[name=probe]', root).val()) runTest();
   }
@@ -1851,7 +1851,7 @@ ${GUIDE}
     if (!report) { box.html(''); return; }
     const stale = auditStaleInfo();
     const counts = countSeverities(report);
-    const rows = report.conflicts.map(conflict => `<div class="wbe-audit-tr" data-a="auditjump" data-id="${esc(conflict.id)}">
+    const rows = report.conflicts.map(conflict => `<div class="wbe-audit-tr" data-a="auditjump" data-id="${esc(conflict.id)}" tabindex="0" role="button">
       <span class="wbe-audit-td">${esc(conflict.id)}</span>
       <span class="wbe-audit-td">${esc(conflict.type)}</span>
       <span class="wbe-audit-td">${esc(describeSources(conflict))}</span>
@@ -2227,7 +2227,7 @@ ${GUIDE}
     const { hits, skipped } = simulateTrigger(view, t);
     const tokenSum = hits.reduce((sum, hit) => { const entry = S.entries.find(item => String(item.uid) === String(hit.uid)); return sum + (entry ? tokE(entry) : 0); }, 0);
     $('#wbe-ptsum', root).text(`命中 ${hits.length} 条`);
-    const row = hit => `<div class="wbe-hitrow ${(TYPE[hit.type] || [])[1] || ''}" data-a="goto" data-u="${esc(hit.uid)}">
+    const row = hit => `<div class="wbe-hitrow ${(TYPE[hit.type] || [])[1] || ''}" data-a="goto" data-u="${esc(hit.uid)}" tabindex="0" role="button">
       <div class="wbe-ln"><b>${esc(hit.name)}</b> <span class="nvui-muted">#${esc(hit.order)}</span> <span class="nvui-hint">${esc(hit.reason)}</span></div>
       ${hit.matchedKeys.length ? `<div class="nvui-hint">命中主词：${esc(hit.matchedKeys.join('、'))}${hit.matchedSec.length ? `；命中次要词：${esc(hit.matchedSec.join('、'))}` : ''}</div>` : ''}
     </div>`;
@@ -2410,7 +2410,7 @@ ${GUIDE}
     $('#wbe-count', root).text(`${S.entries.length} 条` + (v.length !== S.entries.length ? `（显示 ${v.length}）` : '') + ` · 常驻 ${ct}t · 启用合计 ${all}t`);
     $('#wbe-items', root).html(v.slice(0, S.limit).map(e => {
       const t = A.type(e), on2 = A.enabled(e), g = A.group(e);
-      return `<div class="wbe-row ${(TYPE[t] || [])[1] || ''}${String(e.uid) === String(S.sel) ? ' on' : ''}${on2 ? '' : ' off'}" data-uid="${esc(e.uid)}">
+      return `<div class="wbe-row ${(TYPE[t] || [])[1] || ''}${String(e.uid) === String(S.sel) ? ' on' : ''}${on2 ? '' : ' off'}" data-uid="${esc(e.uid)}" tabindex="0" aria-current="${String(e.uid) === String(S.sel) ? 'true' : 'false'}">
         ${drag ? `<span class="wbe-grip" title="按住拖动排序">${ico('fa-grip-vertical')}</span>` : ''}<input type="checkbox" class="nvui-checkbox wbe-chk" ${S.checked.has(String(e.uid)) ? 'checked' : ''} aria-label="选择条目">
         <div class="wbe-mid">
           <div class="wbe-nm">${esc(A.name(e) || '（无标题）')} ${g ? `<span class="nvui-badge">${esc(g)}</span>` : ''}</div>
@@ -2717,7 +2717,7 @@ ${GUIDE}
     let html = '';
     if (ui.mode === 'save') {
       html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="保存自定义预设">
-        <label class="wbe-field"><span>预设名称</span><input id="wbe-jbpreset-name" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：我的结构稳健编排"></label>
+        <label class="wbe-field"><span>预设名称</span><input id="wbe-jbpreset-name" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：我的结构稳健编排"${ui.error ? ' aria-invalid="true"' : ''}></label>
         <p class="nvui-hint" id="wbe-jbpreset-summary">当前编排：前置 ${jbList('pre').length} 条 / 后置 ${jbList('post').length} 条</p>
         <p class="nvui-hint">保存当前前置 / 后置消息的完整副本，不会改变当前编排，也不会携带 API Key、模型或世界书内容；名称最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符。</p>
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
@@ -2750,7 +2750,7 @@ ${GUIDE}
       </div>`;
     } else if (ui.mode === 'rename') {
       html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="重命名自定义预设">
-        <label class="wbe-field"><span>新的预设名称</span><input id="wbe-jbpreset-rename" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：我的结构稳健编排"></label>
+        <label class="wbe-field"><span>新的预设名称</span><input id="wbe-jbpreset-rename" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：我的结构稳健编排"${ui.error ? ' aria-invalid="true"' : ''}></label>
         <p class="nvui-hint">只改名称，不改内容与 id；名称不能与内置预设或其它自定义预设重复，最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符。</p>
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
         <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbrenameconfirm">重命名</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbpresetcancel">取消</button></div>
@@ -3106,7 +3106,7 @@ ${GUIDE}
     let html = '';
     if (ui.mode === 'save') {
       html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="保存命名配置">
-        <label class="wbe-field"><span>配置名称</span><input id="wbe-jbprofile-name" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：世界书编辑·默认"></label>
+        <label class="wbe-field"><span>配置名称</span><input id="wbe-jbprofile-name" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：世界书编辑·默认"${ui.error ? ' aria-invalid="true"' : ''}></label>
         <p class="nvui-hint" id="wbe-jbprofile-summary">当前编排：前置 ${jbList('pre').length} 条 / 后置 ${jbList('post').length} 条 · 启用开关：${jbEnabled() ? '开启' : '关闭'}</p>
         <p class="nvui-hint">保存当前前置 / 后置消息与启用开关，不会改动当前编排，也不会携带 API Key、模型或世界书内容；名称最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符，最多 ${JB_PROFILES_MAX} 个配置。</p>
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
@@ -3136,7 +3136,7 @@ ${GUIDE}
       </div>`;
     } else if (ui.mode === 'rename') {
       html = `<div class="wbe-card wbe-mt-1" role="group" aria-label="重命名命名配置">
-        <label class="wbe-field"><span>新的配置名称</span><input id="wbe-jbprofile-renameinput" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：世界书编辑·默认"></label>
+        <label class="wbe-field"><span>新的配置名称</span><input id="wbe-jbprofile-renameinput" class="nvui-input" type="text" value="${esc(ui.name)}" placeholder="例如：世界书编辑·默认"${ui.error ? ' aria-invalid="true"' : ''}></label>
         <p class="nvui-hint">只改名称，不改内容、启用开关与 id；名称不能与其它命名配置重复，最多 ${MAX_PRESET_NAME_CODE_POINTS} 个字符。</p>
         ${ui.error ? `<p class="nvui-hint is-warn" role="alert">${esc(ui.error)}</p>` : ''}
         <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-primary" data-a="jbrenameprofileconfirm">重命名</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="jbprofilecancel">取消</button></div>
@@ -3804,9 +3804,11 @@ ${GUIDE}
   function updateRowSelection(uid) {
     const list = $('#wbe-items', root)[0];
     if (!list) return;
-    list.querySelectorAll('.wbe-row.on').forEach(r => r.classList.remove('on'));
-    const newRow = [...list.querySelectorAll('.wbe-row')].find(r => String(r.dataset.uid) === String(uid));
-    if (newRow) newRow.classList.add('on');
+    list.querySelectorAll('.wbe-row').forEach(r => {
+      const on = String(r.dataset.uid) === String(uid);
+      r.classList.toggle('on', on);
+      r.setAttribute('aria-current', on ? 'true' : 'false');
+    });
   }
   /**
    * 折叠条开合状态持久化 —— 交给 Kit v2.6.0 的 panel.adoptAccordions()。
@@ -4949,6 +4951,46 @@ ${GUIDE}
     root.on('click', '.wbe-grip', ev => ev.stopPropagation());
     root.on('pointerdown', '.wbe-grip', function (ev) { const oe = ev.originalEvent || ev; if (oe.button) return; ev.preventDefault(); startDrag(oe, $(this).closest('.wbe-row')[0]); });
     root.on('click', '.wbe-row', function () { select(+$(this).data('uid')); });
+    // 0.33.0：条目行键盘操作（Enter / 空格选中，方向键 / Home / End 在行间移动焦点）
+    root.on('keydown', '.wbe-row', function (ev) {
+      if (ev.isComposing) return;
+      const t = ev.target;
+      if (t && t !== this && t.closest && t.closest('input, button, select, textarea, label, .wbe-grip')) return;
+      const host = $('#wbe-items', root)[0];
+      const rows = host ? [...host.querySelectorAll('.wbe-row')] : [];
+      const i = rows.indexOf(this);
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        select(+$(this).data('uid'));
+      } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Home' || ev.key === 'End') {
+        if (!rows.length) return;
+        ev.preventDefault();
+        const next = ev.key === 'Home' ? rows[0]
+          : ev.key === 'End' ? rows[rows.length - 1]
+            : rows[Math.max(0, Math.min(rows.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1)))];
+        if (next) { try { next.focus(); } catch { /* 忽略 */ } }
+      }
+    });
+    // 0.33.0：非按钮的可点击行（问题 / 触发命中 / 审查矛盾）用 Enter / 空格激活
+    root.on('keydown', '[data-a]', function (ev) {
+      if (ev.isComposing) return;
+      if (this.matches && this.matches('button, a, input, select, textarea')) return;
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      this.click();
+    });
+    root.on('keydown', '#wbe-jbpreset-name, #wbe-jbpreset-rename, #wbe-jbprofile-name, #wbe-jbprofile-renameinput', function (ev) {
+      if (ev.isComposing || ev.key !== 'Enter' || ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const action = {
+        'wbe-jbpreset-name': 'jbsaveconfirm',
+        'wbe-jbpreset-rename': 'jbrenameconfirm',
+        'wbe-jbprofile-name': 'jbsaveprofileconfirm',
+        'wbe-jbprofile-renameinput': 'jbrenameprofileconfirm',
+      }[this.id];
+      if (!action) return;
+      ev.preventDefault();
+      $(`[data-a=${action}]`, root).trigger('click');
+    });
     root.on('click', '.wbe-chips', function () { $('.wbe-chipin', this).trigger('focus'); });
     root.on('keydown', '.wbe-chipin', function (ev) {
       const box = $(this).closest('.wbe-chips');

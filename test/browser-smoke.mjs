@@ -2774,6 +2774,50 @@ try {
   await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
     && settings.st_worldbook_editor.jbPost.length === 0);
 
+  // 0.33.0：破限面板输入 Enter 提交、错误 aria-invalid 与焦点保留
+  const presetCountEnter = await page.evaluate(() => settings.st_worldbook_editor.jbCustomPresets.length);
+  const profileCountEnter = await page.evaluate(() => (settings.st_worldbook_editor.jbProfiles || []).length);
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.locator('#wbe-jbpre .wbe-jbtext').last().fill('回车提交内容');
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 1);
+  await page.locator('[data-a=jbsaveopen]').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbpreset-name');
+  await page.locator('#wbe-jbpreset-name').press('Enter');
+  await page.waitForFunction(() => /不能为空/.test(document.querySelector('#wbe-jbpreset-panel .nvui-hint.is-warn[role=alert]')?.textContent || ''));
+  const invalidSave = await page.evaluate(() => ({
+    invalid: document.querySelector('#wbe-jbpreset-name')?.getAttribute('aria-invalid'),
+    activeId: document.activeElement?.id,
+    count: settings.st_worldbook_editor.jbCustomPresets.length,
+  }));
+  assert.equal(invalidSave.invalid, 'true', '空名称提交后输入框应标 aria-invalid');
+  assert.equal(invalidSave.activeId, 'wbe-jbpreset-name', '错误后焦点应留在名称输入框');
+  assert.equal(invalidSave.count, presetCountEnter, '无效提交不得创建预设');
+  await page.locator('#wbe-jbpreset-name').fill('回车测试预设');
+  await page.locator('#wbe-jbpreset-name').press('Enter');
+  await page.waitForFunction(n => settings.st_worldbook_editor.jbCustomPresets.length === n, presetCountEnter + 1);
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbsaveopen');
+  await page.locator('[data-a=jbrenameopen]').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbpreset-rename');
+  await page.locator('#wbe-jbpreset-rename').fill('回车测试预设改');
+  await page.locator('#wbe-jbpreset-rename').press('Enter');
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets.some(p => p.name === '回车测试预设改'));
+  await page.locator('[data-a=jbdelopen]').click();
+  await page.locator('[data-a=jbdelconfirm]').click();
+  await page.waitForFunction(n => settings.st_worldbook_editor.jbCustomPresets.length === n, presetCountEnter);
+  await page.locator('[data-a=jbsaveprofile]').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbprofile-name');
+  await page.locator('#wbe-jbprofile-name').fill('回车测试配置');
+  await page.locator('#wbe-jbprofile-name').press('Enter');
+  await page.waitForFunction(n => (settings.st_worldbook_editor.jbProfiles || []).length === n, profileCountEnter + 1);
+  await page.locator('[data-a=jbdelprofileopen]').click();
+  await page.locator('[data-a=jbdelprofileconfirm]').click();
+  await page.waitForFunction(n => (settings.st_worldbook_editor.jbProfiles || []).length === n, profileCountEnter);
+  await page.locator('[data-a=jbclear]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
+    && settings.st_worldbook_editor.jbPost.length === 0);
+
   // G12：世界书绑定可视化（fixture 提供角色卡 / 聊天绑定 API）
   const clickTab = async key => {
     const bottom = page.locator(`.nvui-bottom-nav-item[data-key="${key}"]`);
@@ -2791,6 +2835,59 @@ try {
   assert.match(advancedText, /扫描深度/);
   assert.match(advancedText, /递归：防止传入/);
   assert.match(advancedText, /在 JSON 视图编辑/);
+
+  // 0.33.0：条目行键盘选中 / 方向键移动；问题与命中行可 Enter 激活；面板输入 Enter 提交与错误 aria-invalid
+  const rowAttrs = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#wbe-items .wbe-row')];
+    return { count: rows.length, tabindex: rows[0]?.getAttribute('tabindex'), current: rows[0]?.getAttribute('aria-current') };
+  });
+  assert.ok(rowAttrs.count > 2, '条目列表应有行');
+  assert.equal(rowAttrs.tabindex, '0', '条目行应可 Tab 聚焦');
+  await page.locator('#wbe-items .wbe-row').first().focus();
+  await page.keyboard.press('ArrowDown');
+  const rowFocus = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#wbe-items .wbe-row')];
+    return { activeIndex: rows.indexOf(document.activeElement) };
+  });
+  assert.equal(rowFocus.activeIndex, 1, 'ArrowDown 应把焦点移到下一行');
+  await page.keyboard.press('End');
+  const endFocus = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#wbe-items .wbe-row')];
+    return { activeIndex: rows.indexOf(document.activeElement), lastIndex: rows.length - 1 };
+  });
+  assert.equal(endFocus.activeIndex, endFocus.lastIndex, 'End 应把焦点移到末行');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-items .wbe-row')[1]?.getAttribute('aria-current') === 'true');
+  const rowSelect = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#wbe-items .wbe-row')];
+    const uid = rows[1]?.dataset.uid;
+    const entry = entries.find(e => String(e.uid) === String(uid));
+    return {
+      currentCount: rows.filter(r => r.getAttribute('aria-current') === 'true').length,
+      editShown: document.querySelector('#wbe-md')?.classList.contains('show-edit'),
+      editorName: document.querySelector('#wbe-ebody [name=name]')?.value || '',
+      expectedName: entry?.name || '',
+    };
+  });
+  assert.equal(rowSelect.currentCount, 1, '只能有一行 aria-current=true');
+  assert.equal(rowSelect.editShown, true, 'Enter 应选中条目并打开编辑区');
+  assert.equal(rowSelect.editorName, rowSelect.expectedName, '编辑区应显示选中的条目');
+  await clickTab('tool');
+  await page.waitForFunction(() => !!document.querySelector('[name=probe]'));
+  await page.locator('[name=probe]').fill('填充1');
+  await page.waitForFunction(() => document.querySelectorAll('#wbe-hits .wbe-hitrow').length > 0);
+  const hitAttrs = await page.evaluate(() => {
+    const row = document.querySelector('#wbe-hits .wbe-hitrow');
+    return { tabindex: row?.getAttribute('tabindex'), role: row?.getAttribute('role'), uid: row?.getAttribute('data-u') };
+  });
+  assert.equal(hitAttrs.tabindex, '0', '触发命中行应可 Tab 聚焦');
+  assert.equal(hitAttrs.role, 'button');
+  await page.locator('#wbe-hits .wbe-hitrow').first().focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(uid => document.querySelector(`#wbe-items .wbe-row[data-uid="${uid}"]`)?.getAttribute('aria-current') === 'true', hitAttrs.uid);
+  await page.evaluate(() => document.querySelector('#wbe-md')?.classList.remove('show-edit'));
 
   // G15：配置备份导出 / 导入（不含 API Key）
   await clickTab('set');
