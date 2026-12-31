@@ -758,8 +758,17 @@ try {
   // 清空日志（G13：危险操作改为面板内联确认，不再用原生 confirm）
   await page.locator('[data-a=logclear]').click();
   await page.locator('#wbe-inline-confirm').waitFor();
+  const confirmFocus = await page.evaluate(() => ({
+    role: document.querySelector('#wbe-inline-confirm .nvui-alert')?.getAttribute('role'),
+    label: document.querySelector('#wbe-inline-confirm .nvui-alert')?.getAttribute('aria-label'),
+    active: document.activeElement?.getAttribute('data-a'),
+  }));
+  assert.equal(confirmFocus.role, 'alertdialog', '内联确认应声明 alertdialog');
+  assert.equal(confirmFocus.label, '确认操作');
+  assert.equal(confirmFocus.active, 'confirmok', '内联确认出现后应聚焦确认按钮');
   await page.locator('[data-a=confirmok]').click();
   await page.waitForFunction(() => (window.__wbeLog?.getEntries?.() || []).length === 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-a')), 'logclear', '确认完成后焦点应回到触发按钮');
   assert.match(await page.locator('#wbe-logsum').textContent(), /暂无日志/);
   await page.locator('#wbe-tab-jb').click();
 
@@ -2707,6 +2716,58 @@ try {
   assert.equal(postNotes[0].title, '实际发送角色：system');
   assert.equal(postNotes[1].warn, false);
   assert.equal(postNotes[1].title, '实际发送角色：assistant');
+  await page.locator('[data-a=jbclear]').click();
+  await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
+  await page.locator('[data-a=jbcleargo]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 0
+    && settings.st_worldbook_editor.jbPost.length === 0);
+
+  // 0.32.0：预设 / 命名配置面板关闭后焦点归还触发按钮；删除后按钮禁用时回退到下拉
+  const presetCountBefore = await page.evaluate(() => settings.st_worldbook_editor.jbCustomPresets.length);
+  const profileCountBefore = await page.evaluate(() => (settings.st_worldbook_editor.jbProfiles || []).length);
+  await page.locator('[data-a=jbadd][data-k=pre]').click();
+  await page.locator('#wbe-jbpre .wbe-jbtext').last().fill('焦点管理内容');
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbPre.length === 1);
+  await page.locator('[data-a=jbsaveopen]').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbpreset-name');
+  await page.locator('#wbe-jbpreset-name').fill('焦点测试预设');
+  await page.locator('[data-a=jbsaveconfirm]').click();
+  await page.waitForFunction(n => settings.st_worldbook_editor.jbCustomPresets.length === n, presetCountBefore + 1);
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbsaveopen');
+  await page.locator('[data-a=jbrenameopen]').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbpreset-rename');
+  await page.locator('#wbe-jbpreset-rename').fill('焦点测试预设改');
+  await page.locator('[data-a=jbrenameconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbCustomPresets.some(p => p.name === '焦点测试预设改'));
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbrenameopen');
+  await page.locator('[data-a=jbdelopen]').click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbdelconfirm');
+  await page.locator('[data-a=jbpresetcancel]').click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbdelopen');
+  await page.locator('[data-a=jbdelopen]').click();
+  await page.locator('[data-a=jbdelconfirm]').click();
+  await page.waitForFunction(n => settings.st_worldbook_editor.jbCustomPresets.length === n, presetCountBefore);
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbpreset');
+  await page.locator('[data-a=jbsaveprofile]').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbprofile-name');
+  await page.locator('#wbe-jbprofile-name').fill('焦点测试配置');
+  await page.locator('[data-a=jbsaveprofileconfirm]').click();
+  await page.waitForFunction(n => (settings.st_worldbook_editor.jbProfiles || []).length === n, profileCountBefore + 1);
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbsaveprofile');
+  await page.locator('[data-a=jbrenameprofileopen]').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbprofile-renameinput');
+  await page.locator('#wbe-jbprofile-renameinput').fill('焦点测试配置改');
+  await page.locator('[data-a=jbrenameprofileconfirm]').click();
+  await page.waitForFunction(() => settings.st_worldbook_editor.jbProfiles.some(p => p.name === '焦点测试配置改'));
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbrenameprofileopen');
+  await page.locator('[data-a=jbdelprofileopen]').click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbdelprofileconfirm');
+  await page.locator('[data-a=jbprofilecancel]').click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-a') === 'jbdelprofileopen');
+  await page.locator('[data-a=jbdelprofileopen]').click();
+  await page.locator('[data-a=jbdelprofileconfirm]').click();
+  await page.waitForFunction(n => (settings.st_worldbook_editor.jbProfiles || []).length === n, profileCountBefore);
+  await page.waitForFunction(() => document.activeElement?.id === 'wbe-jbprofile');
   await page.locator('[data-a=jbclear]').click();
   await page.locator('#wbe-jbdiff .wbe-card').first().waitFor();
   await page.locator('[data-a=jbcleargo]').click();

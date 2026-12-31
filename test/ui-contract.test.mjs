@@ -768,6 +768,68 @@ test('0.31.0 jailbreak message cards show foot status notes and move long hints 
   assert.match(css,/#wbe-overlay \.wbe-jbnote\.is-warn\s*\{/);
 });
 
+test('0.32.0 inline confirm and jailbreak panels manage keyboard focus',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  assert.match(editor,/let inlineConfirmReturn = null;/);
+  const confirmBody=editor.match(/function confirmInline\(message, \{ confirmText = '确认', danger = true \} = \{\}\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(confirmBody,/const trigger = active && root\[0\] && root\[0\]\.contains\(active\) && active !== document\.body \? active : null;/);
+  assert.match(confirmBody,/inlineConfirmReturn = trigger;/);
+  assert.match(confirmBody,/role="alertdialog" aria-label="确认操作"/);
+  assert.match(confirmBody,/const ok = \$\('\[data-a=confirmok\]', anchor\)\[0\];/);
+  assert.match(confirmBody,/ok\.focus\(\)/);
+  assert.match(confirmBody,/if \(inlineConfirmResolve\) settleInlineConfirm\(false\);/);
+  const settleBody=editor.match(/function settleInlineConfirm\(value\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(settleBody,/const back = inlineConfirmReturn;/);
+  assert.match(settleBody,/back\.isConnected && !back\.disabled && back\.offsetParent !== null/);
+  assert.match(settleBody,/back\.focus\(\)/);
+  const focusBody=editor.match(/function focusJbControl\(sel, fallback\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(focusBody,/!this\.disabled && this\.offsetParent !== null/);
+  assert.match(focusBody,/pick\(sel\) \|\| pick\(fallback\)/);
+  const returnPreset=editor.match(/function returnJbPresetFocus\(mode\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(returnPreset,/if \(mode === 'delete'\) focusJbControl\('\[data-a=jbdelopen\]', '#wbe-jbpreset'\);/);
+  assert.match(returnPreset,/else if \(mode === 'rename'\) focusJbControl\('\[data-a=jbrenameopen\]', '#wbe-jbpreset'\);/);
+  assert.match(returnPreset,/else if \(mode === 'import'\) focusJbControl\('\[data-a=jbimport\]', '#wbe-jbpreset'\);/);
+  assert.match(returnPreset,/else if \(mode === 'bundle'\) focusJbControl\('\[data-a=jbbundleimport\]', '#wbe-jbpreset'\);/);
+  assert.match(returnPreset,/else focusJbControl\('\[data-a=jbsaveopen\]', '#wbe-jbpreset'\);/);
+  const returnProfile=editor.match(/function returnJbProfileFocus\(mode\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(returnProfile,/if \(mode === 'delete'\) focusJbControl\('\[data-a=jbdelprofileopen\]', '#wbe-jbprofile'\);/);
+  assert.match(returnProfile,/else if \(mode === 'rename'\) focusJbControl\('\[data-a=jbrenameprofileopen\]', '#wbe-jbprofile'\);/);
+  assert.match(returnProfile,/else focusJbControl\('\[data-a=jbsaveprofile\]', '#wbe-jbprofile'\);/);
+  const closePreset=editor.match(/function closeJbPresetPanel\(mode\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(closePreset,/resetJbPresetUi\(\);\s*\n\s*renderJbPresetPanel\(\);\s*\n\s*returnJbPresetFocus\(mode\);/);
+  const closeProfile=editor.match(/function closeJbProfilePanel\(mode\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(closeProfile,/resetJbProfileUi\(\);\s*\n\s*renderJbProfilePanel\(\);\s*\n\s*returnJbProfileFocus\(mode\);/);
+  const presetExpect={
+    saveJbPresetDraft:/closeJbPresetPanel\('save'\)/,
+    updateJbPresetFromPending:/closeJbPresetPanel\('update'\)/,
+    renameJbPreset:/closeJbPresetPanel\('rename'\)/,
+    confirmJbImport:/closeJbPresetPanel\('import'\)/,
+    confirmJbBundleImport:/closeJbPresetPanel\('bundle'\)/,
+    deleteJbPreset:/const mode = jbPresetUi\.mode \|\| 'delete';[\s\S]*?closeJbPresetPanel\(mode\);\s*\n\s*toast\.success\(/,
+    cancelJbPresetPanel:/closeJbPresetPanel\(jbPresetUi\.mode\)/,
+  };
+  const bodyOf=fn=>editor.match(new RegExp(`function ${fn}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))?.[0] || '';
+  for(const [fn,re] of Object.entries(presetExpect)) {
+    assert.match(bodyOf(fn), re, fn+' 应在关闭面板后按原模式归还焦点');
+  }
+  const profileExpect={
+    saveJbProfileDraft:/closeJbProfilePanel\('save'\)/,
+    updateJbProfileFromPending:/closeJbProfilePanel\('update'\)/,
+    renameJbProfileFromUi:/returnJbProfileFocus\('rename'\)/,
+    deleteJbProfileFromUi:/returnJbProfileFocus\('delete'\)/,
+    cancelJbProfilePanel:/closeJbProfilePanel\(jbProfileUi\.mode\)/,
+  };
+  for(const [fn,re] of Object.entries(profileExpect)) {
+    assert.match(bodyOf(fn), re, fn+' 应在关闭面板后按原模式归还焦点');
+  }
+  assert.match(bodyOf('renameJbPreset'), /if \(result\.unchanged\) \{\s*\n\s*closeJbPresetPanel\('rename'\);/);
+  assert.match(bodyOf('renameJbProfileFromUi'), /if \(result\.unchanged\) \{\s*\n\s*closeJbProfilePanel\('rename'\);/);
+  assert.match(bodyOf('deleteJbProfileFromUi'), /if \(!result\.ok\) \{[\s\S]*?returnJbProfileFocus\('delete'\);\s*\n\s*toast\.error\(result\.error\);/);
+  assert.match(bodyOf('deleteJbProfileFromUi'), /returnJbProfileFocus\('delete'\);\s*\n\s*toast\.success\(/);
+  assert.match(bodyOf('saveJbProfileDraft'), /closeJbProfilePanel\('save'\);\s*\n\s*syncJbProfileUi\(\);/);
+  assert.match(bodyOf('updateJbProfileFromPending'), /closeJbProfilePanel\('update'\);\s*\n\s*syncJbProfileUi\(\);/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

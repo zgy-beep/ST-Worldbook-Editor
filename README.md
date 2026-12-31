@@ -6,6 +6,14 @@
 
 当前版本：`0.31.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
 
+## 0.32.0 内联确认与破限面板的键盘焦点管理
+
+- **内联确认**：`confirmInline` 渲染 `.nvui-alert` 时声明 `role="alertdialog" aria-label="确认操作"`，出现后立即聚焦确认按钮；
+  结算（确认 / 取消）后把焦点还给触发元素（元素已移除、禁用或隐藏时不强行聚焦）；新确认到来时先结算旧确认再展示。
+- **面板焦点归还**：预设与命名配置面板保存 / 更新 / 重命名 / 导入 / 删除 / 取消关闭后，焦点回到对应触发按钮
+  （`focusJbControl` 在目标禁用或隐藏时回退到预设 / 配置下拉，例如删除后按钮随内置预设选中而禁用）。
+- 抽出 `returnJbPresetFocus` / `closeJbPresetPanel` / `returnJbProfileFocus` / `closeJbProfilePanel`，所有关闭路径统一走它们。
+
 ## 0.31.0 破限消息卡片足部短状态提示
 
 - **足部短状态**：每张消息卡片文本域下方新增 `.wbe-jbmsg-foot` 短状态行（`.wbe-jbnote`），一句话说明这条消息实际如何发送：

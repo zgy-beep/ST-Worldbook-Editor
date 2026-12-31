@@ -382,6 +382,12 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **内联确认与破限面板的键盘焦点管理（0.32.0，2026-12-31）**：`confirmInline` 捕获触发元素到 `inlineConfirmReturn`，`.nvui-alert` 加 `role="alertdialog" aria-label="确认操作"` 并聚焦 `confirmok`；
+  新确认到来先 `settleInlineConfirm(false)` 再展示；`settleInlineConfirm` 结算后仅当触发元素 `isConnected && !disabled && offsetParent !== null` 时 `back.focus()` 归还焦点。
+  新增 `focusJbControl(sel, fallback)`（过滤禁用 / 隐藏，回退到下拉）、`returnJbPresetFocus(mode)`（delete / rename / import / bundle / save 对应触发按钮，回退 `#wbe-jbpreset`）、`closeJbPresetPanel(mode)`、`returnJbProfileFocus(mode)`（delete / rename / save，回退 `#wbe-jbprofile`）、`closeJbProfilePanel(mode)`；
+  预设面板 `saveJbPresetDraft` / `updateJbPresetFromPending` / `renameJbPreset` / `confirmJbImport` / `confirmJbBundleImport` / `deleteJbPreset` / `cancelJbPresetPanel` 与命名配置面板 `saveJbProfileDraft` / `updateJbProfileFromPending` / `renameJbProfileFromUi` / `deleteJbProfileFromUi` / `cancelJbProfilePanel` 的成功 / 取消 / 错误关闭路径统一归还焦点（删除类先刷新下拉禁用状态再归还，以便正确回退）。
+  测试：`ui-contract` 0.32.0 守卫（确认条触发元素捕获 / alertdialog / 聚焦与归还、`focusJbControl` 禁用过滤、两套 focus 映射、两个 close 辅助函数、各关闭函数按原模式调用）、冒烟在日志清空场景断言确认条角色 / 聚焦确认按钮 / 确认后回到触发按钮，并在破限页覆盖预设保存 → 重命名 → 取消删除 → 删除后回退下拉、命名配置保存 → 重命名 → 取消删除 → 删除后回退下拉；测试总数 204。
+  变异验证 13 项全部捕获（不聚焦确认按钮、不记录触发元素、结算不归还、新确认不先结算旧确认、缺 alertdialog、忽略禁用判断、两个 close 不归还、配置删除回退错下拉、删除预设用错模式、配置重命名模式写错、无变化不归还、删除错误分支不归还）；首次「删除预设用错模式」因懒匹配命中错误分支的 `closeJbPresetPanel(mode)` 漏检，守卫改为匹配 `closeJbPresetPanel(mode);\n toast.success(` 后捕获。
 - **破限消息卡片足部短状态提示（0.31.0，2026-12-31）**：`src/ai-prompts.js` 新增纯函数 `describeMessageNote(entry)`（消费 `scanRegion` entry，不读 UI 状态）：
   dropped 按 `reason` 给 `不会发送：内容为空 / 内容不是文本 / 条目不是对象`；accepted → `实际按 user 发送，自动加「（上一轮回复）」前缀`；prefill → `移到请求最末，模型从这里直接续写`；
   downgraded → `原为 X，降级为 system 发送`；其余 `原样发送（role）`。
