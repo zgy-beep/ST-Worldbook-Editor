@@ -4,7 +4,15 @@
 
 本扩展不再要求把整段脚本粘贴进酒馆助手的脚本库。它通过 `manifest.json` 声明入口、样式和生命周期钩子，可由 SillyTavern 扩展管理器安装；界面与运行时资源全部随扩展本地提供，不依赖网络 CDN。
 
-当前版本：`0.31.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+当前版本：`0.32.0`。仓库地址：<https://github.com/zgy-beep/ST-Worldbook-Editor>。
+
+## 0.32.0 内联确认与破限面板的键盘焦点管理
+
+- **内联确认**：`confirmInline` 渲染 `.nvui-alert` 时声明 `role="alertdialog" aria-label="确认操作"`，出现后立即聚焦确认按钮；
+  结算（确认 / 取消）后把焦点还给触发元素（元素已移除、禁用或隐藏时不强行聚焦）；新确认到来时先结算旧确认再展示。
+- **面板焦点归还**：预设与命名配置面板保存 / 更新 / 重命名 / 导入 / 删除 / 取消关闭后，焦点回到对应触发按钮
+  （`focusJbControl` 在目标禁用或隐藏时回退到预设 / 配置下拉，例如删除后按钮随内置预设选中而禁用）。
+- 抽出 `returnJbPresetFocus` / `closeJbPresetPanel` / `returnJbProfileFocus` / `closeJbProfilePanel`，所有关闭路径统一走它们。
 
 ## 0.31.0 破限消息卡片足部短状态提示
 
@@ -14,6 +22,12 @@
 - **纯函数驱动**：新增 `describeMessageNote(entry)`（`src/ai-prompts.js`，零运行时依赖），与卡片头部徽标同源消费 `describeMessageEntries`；
   输入后随去抖刷新，角色切换与结构操作立即刷新，均不重建正在输入的 textarea。
 - **长解释收拢**：卡片内不再重复长解释，统一移到底部「卡片状态说明」规则卡。
+- **实机验收**：本机 SillyTavern 1.19.0（`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）只读验证：
+  底部展示「卡片状态说明」规则卡；初始 4 前置短状态为 `原样发送（system）` / `原样发送（system）` / `原样发送（user）` / `原样发送（user）`、后置 `原样发送（system）`，卡片内无 `.nvui-hint` 长解释；
+  新增空前置后短状态「不会发送：内容为空」（警示色，悬停「这条消息不会发送」）；输入后短状态不立即变、textarea 未重建，约 120ms 后变为「原样发送（system）」；
+  切换角色为「模拟已接受」后立即变为「实际按 user 发送，自动加「（上一轮回复）」前缀」（无警示色，悬停「实际发送角色：user」）；
+  后置新增两条 assistant 后短状态依次为「原为 assistant，降级为 system 发送」（警示色）与「移到请求最末，模型从这里直接续写」（无警示色，悬停「实际发送角色：assistant」）；
+  恢复原始设置后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
 
 ## 0.30.0 破限消息输入去抖更新摘要与预览
 

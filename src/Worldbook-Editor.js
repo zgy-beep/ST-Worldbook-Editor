@@ -121,21 +121,32 @@ export function initializeEditor(runtime) {
    * 嵌在面板内、不阻塞焦点；未渲染锚点时回退原生 confirm。
    */
   let inlineConfirmResolve = null;
+  let inlineConfirmReturn = null;
   function confirmInline(message, { confirmText = '确认', danger = true } = {}) {
     const anchor = $('#wbe-inline-confirm', root);
     if (!anchor.length) return Promise.resolve(confirm(message));
-    if (inlineConfirmResolve) inlineConfirmResolve(false);
+    const active = document.activeElement;
+    const trigger = active && root[0] && root[0].contains(active) && active !== document.body ? active : null;
+    if (inlineConfirmResolve) settleInlineConfirm(false);
     return new Promise(resolve => {
       inlineConfirmResolve = resolve;
-      anchor.html(`<div class="nvui-alert ${danger ? 'is-danger' : 'is-warn'}"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>${esc(message)}</span><span class="nvui-grow"></span><button type="button" class="nvui-btn is-sm ${danger ? 'is-danger' : 'is-secondary'}" data-a="confirmok">${esc(confirmText)}</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="confirmcancel">取消</button></div>`).prop('hidden', false);
+      inlineConfirmReturn = trigger;
+      anchor.html(`<div class="nvui-alert ${danger ? 'is-danger' : 'is-warn'}" role="alertdialog" aria-label="确认操作"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>${esc(message)}</span><span class="nvui-grow"></span><button type="button" class="nvui-btn is-sm ${danger ? 'is-danger' : 'is-secondary'}" data-a="confirmok">${esc(confirmText)}</button><button type="button" class="nvui-btn is-sm is-ghost" data-a="confirmcancel">取消</button></div>`).prop('hidden', false);
+      const ok = $('[data-a=confirmok]', anchor)[0];
+      if (ok) { try { ok.focus(); } catch { /* 忽略 */ } }
     });
   }
   function settleInlineConfirm(value) {
     const anchor = $('#wbe-inline-confirm', root);
     if (anchor.length) anchor.prop('hidden', true).html('');
     const resolve = inlineConfirmResolve;
+    const back = inlineConfirmReturn;
     inlineConfirmResolve = null;
+    inlineConfirmReturn = null;
     if (resolve) resolve(value);
+    if (back && back.isConnected && !back.disabled && back.offsetParent !== null) {
+      try { back.focus(); } catch { /* 忽略 */ }
+    }
   }
 
   const POS = {
@@ -2803,15 +2814,27 @@ ${GUIDE}
     jbPresetUi.pending = null;
     renderJbPresetPanel();
   }
-  function cancelJbPresetPanel() {
-    const mode = jbPresetUi.mode;
+  /** 0.32.0：面板关闭后把焦点还给触发按钮（不可用或隐藏时回退到下拉）。 */
+  function focusJbControl(sel, fallback) {
+    const pick = q => $(q, root).filter(function () { return !this.disabled && this.offsetParent !== null; })[0] || null;
+    const target = pick(sel) || pick(fallback);
+    if (!target) return;
+    try { target.focus(); } catch { /* 忽略 */ }
+  }
+  function returnJbPresetFocus(mode) {
+    if (mode === 'delete') focusJbControl('[data-a=jbdelopen]', '#wbe-jbpreset');
+    else if (mode === 'rename') focusJbControl('[data-a=jbrenameopen]', '#wbe-jbpreset');
+    else if (mode === 'import') focusJbControl('[data-a=jbimport]', '#wbe-jbpreset');
+    else if (mode === 'bundle') focusJbControl('[data-a=jbbundleimport]', '#wbe-jbpreset');
+    else focusJbControl('[data-a=jbsaveopen]', '#wbe-jbpreset');
+  }
+  function closeJbPresetPanel(mode) {
     resetJbPresetUi();
     renderJbPresetPanel();
-    if (mode === 'delete') $('[data-a=jbdelopen]', root).trigger('focus');
-    else if (mode === 'rename') $('[data-a=jbrenameopen]', root).trigger('focus');
-    else if (mode === 'import') $('[data-a=jbimport]', root).trigger('focus');
-    else if (mode === 'bundle') $('[data-a=jbbundleimport]', root).trigger('focus');
-    else $('[data-a=jbsaveopen]', root).trigger('focus');
+    returnJbPresetFocus(mode);
+  }
+  function cancelJbPresetPanel() {
+    closeJbPresetPanel(jbPresetUi.mode);
   }
   const JB_CUSTOM_DATA_ERROR = '自定义预设数据异常，未覆盖，请先修复。';
   function customPresetArray() {
@@ -2858,8 +2881,7 @@ ${GUIDE}
     list.push(preset);
     saveCfg();
     refreshJbPresetSelect(preset.id);
-    resetJbPresetUi();
-    renderJbPresetPanel();
+    closeJbPresetPanel('save');
     setJbPresetHint(selectedJbPreset());
     toast.success(`已保存自定义预设：${preset.name}`);
   }
@@ -2884,8 +2906,7 @@ ${GUIDE}
     list[index] = updated;
     saveCfg();
     refreshJbPresetSelect(updated.id);
-    resetJbPresetUi();
-    renderJbPresetPanel();
+    closeJbPresetPanel('update');
     setJbPresetHint(selectedJbPreset());
     toast.success(`已更新自定义预设：${updated.name}`);
   }
@@ -2916,18 +2937,16 @@ ${GUIDE}
       return;
     }
     if (result.unchanged) {
-      resetJbPresetUi();
-      renderJbPresetPanel();
+      closeJbPresetPanel('rename');
       setJbPresetHint(selectedJbPreset());
       toast.info('名称没有变化');
       return;
     }
     CFG.jbCustomPresets = result.presets;
     saveCfg();
-    resetJbPresetUi();
-    renderJbPresetPanel();
     refreshJbPresetSelect(targetId);
     setJbPresetHint(selectedJbPreset());
+    closeJbPresetPanel('rename');
     toast.success(`已重命名为：${result.preset.name}`);
     logSet.info('自定义预设已重命名');
   }
@@ -2954,10 +2973,9 @@ ${GUIDE}
     }
     CFG.jbCustomPresets = merged.presets;
     saveCfg();
-    resetJbPresetUi();
-    renderJbPresetPanel();
     refreshJbPresetSelect(merged.firstId);
     setJbPresetHint(selectedJbPreset());
+    closeJbPresetPanel('import');
     toast.success(`已导入 ${merged.added.length} 个自定义预设`);
     logSet.info('导入破限预设', { added: merged.added.length, skipped: draft.totalSkipped + merged.skipped });
   }
@@ -2987,11 +3005,10 @@ ${GUIDE}
     CFG.jbCustomPresets = merged.presets;
     CFG.jbProfiles = merged.profiles;
     saveCfg();
-    resetJbPresetUi();
-    renderJbPresetPanel();
     refreshJbPresetSelect(merged.firstPresetId || selectedJbPreset()?.id || '');
     setJbPresetHint(selectedJbPreset());
     syncJbProfileUi();
+    closeJbPresetPanel('bundle');
     toast.success(`已导入 ${merged.addedPresets.length} 个自定义预设、${merged.addedProfiles.length} 个命名配置`);
     logSet.info('导入破限打包资产', {
       presets: merged.addedPresets.length,
@@ -3000,21 +3017,21 @@ ${GUIDE}
     });
   }
   function deleteJbPreset() {
+    const mode = jbPresetUi.mode || 'delete';
     const id = jbPresetUi.targetId;
     const list = customPresetArray();
     if (!list) {
-      resetJbPresetUi();
-      renderJbPresetPanel();
+      closeJbPresetPanel(mode);
       setJbPresetHint(selectedJbPreset());
       toast.error(JB_CUSTOM_DATA_ERROR);
       return;
     }
     const index = list.findIndex(preset => preset && preset.id === id);
     if (index < 0) {
-      resetJbPresetUi();
-      renderJbPresetPanel();
+      S.jbPresetSel = '';
       refreshJbPresetSelect(BUILTIN_JB_PRESETS[0]?.id || '');
       setJbPresetHint(selectedJbPreset());
+      closeJbPresetPanel(mode);
       toast.warning('该自定义预设已不存在');
       return;
     }
@@ -3022,11 +3039,10 @@ ${GUIDE}
     const favs = jbFavorites();
     if (favs.includes(id)) CFG.jbFavorites = favs.filter(item => item !== id);
     saveCfg();
-    resetJbPresetUi();
-    renderJbPresetPanel();
     S.jbPresetSel = '';
     refreshJbPresetSelect(BUILTIN_JB_PRESETS[0]?.id || '');
     setJbPresetHint(selectedJbPreset());
+    closeJbPresetPanel(mode);
     toast.success(`已删除自定义预设：${removed?.name || ''}`);
   }
   /* ---------------------- 破限多套命名配置（含启用开关） ---------------------- */
@@ -3138,13 +3154,18 @@ ${GUIDE}
     else if (ui.mode === 'rename') $('#wbe-jbprofile-renameinput', root).trigger('focus').trigger('select');
     else if (ui.mode === 'delete') $('[data-a=jbdelprofileconfirm]', root).trigger('focus');
   }
-  function cancelJbProfilePanel() {
-    const mode = jbProfileUi.mode;
+  function returnJbProfileFocus(mode) {
+    if (mode === 'delete') focusJbControl('[data-a=jbdelprofileopen]', '#wbe-jbprofile');
+    else if (mode === 'rename') focusJbControl('[data-a=jbrenameprofileopen]', '#wbe-jbprofile');
+    else focusJbControl('[data-a=jbsaveprofile]', '#wbe-jbprofile');
+  }
+  function closeJbProfilePanel(mode) {
     resetJbProfileUi();
     renderJbProfilePanel();
-    if (mode === 'delete') $('[data-a=jbdelprofileopen]', root).trigger('focus');
-    else if (mode === 'rename') $('[data-a=jbrenameprofileopen]', root).trigger('focus');
-    else $('[data-a=jbsaveprofile]', root).trigger('focus');
+    returnJbProfileFocus(mode);
+  }
+  function cancelJbProfilePanel() {
+    closeJbProfilePanel(jbProfileUi.mode);
   }
   function openJbProfileSave() {
     resetJbProfileUi();
@@ -3192,8 +3213,7 @@ ${GUIDE}
     S.jbProfileSel = profile.id;
     CFG.jbActiveProfile = profile.id;
     saveCfg();
-    resetJbProfileUi();
-    renderJbProfilePanel();
+    closeJbProfilePanel('save');
     syncJbProfileUi();
     toast.success(`已保存命名配置：${profile.name}`);
     logSet.info('已保存破限命名配置', { enabled: profile.enabled });
@@ -3220,8 +3240,7 @@ ${GUIDE}
     S.jbProfileSel = updated.id;
     CFG.jbActiveProfile = updated.id;
     saveCfg();
-    resetJbProfileUi();
-    renderJbProfilePanel();
+    closeJbProfilePanel('update');
     syncJbProfileUi();
     toast.success(`已更新命名配置：${updated.name}`);
   }
@@ -3245,8 +3264,7 @@ ${GUIDE}
       return;
     }
     if (result.unchanged) {
-      resetJbProfileUi();
-      renderJbProfilePanel();
+      closeJbProfilePanel('rename');
       toast.info('名称没有变化');
       return;
     }
@@ -3255,6 +3273,7 @@ ${GUIDE}
     resetJbProfileUi();
     renderJbProfilePanel();
     syncJbProfileUi();
+    returnJbProfileFocus('rename');
     toast.success(`已重命名为：${result.profile.name}`);
     logSet.info('破限命名配置已重命名');
   }
@@ -3274,6 +3293,7 @@ ${GUIDE}
       resetJbProfileUi();
       renderJbProfilePanel();
       syncJbProfileUi();
+      returnJbProfileFocus('delete');
       toast.error(result.error);
       return;
     }
@@ -3285,6 +3305,7 @@ ${GUIDE}
     resetJbProfileUi();
     renderJbProfilePanel();
     syncJbProfileUi();
+    returnJbProfileFocus('delete');
     toast.success(`已删除命名配置：${result.removed?.name || ''}`);
     logSet.info('破限命名配置已删除');
   }
