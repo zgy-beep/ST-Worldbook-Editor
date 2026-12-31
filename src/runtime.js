@@ -24,6 +24,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   model: '',
   // 最近一次「拉取模型列表」的结果，供设置页下拉选择；只保存模型名，不含接口地址 / Key
   models: [],
+  // 接口配置 Profile：命名的 apiurl / key / model 组合，一键切换；含 Key，不进「配置备份」
+  apiProfiles: [],
   temp: 0.7,
   // 0.35.4：思考型模型的推理也占输出预算，4096 常常不够（实机：推理耗尽 4092 tokens 后正文为空 / JSON 截断）
   maxTokens: 16384,
