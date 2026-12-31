@@ -202,7 +202,7 @@ export function initializeEditor(runtime) {
     ['set', '设置', 'fa-gear'],
   ];
   const S = {
-    books: [], book: '', entries: [], sel: null, checked: new Set(), q: '', flt: 'all', groupFlt: 'all', sort: 'idx', tab: 'entries', view: 'edit', dirty: false, undo: [], models: [],
+    books: [], book: '', entries: [], sel: null, checked: new Set(), q: '', flt: 'all', groupFlt: 'all', sort: 'idx', tab: 'entries', view: 'edit', dirty: false, undo: [],
     importDraft: null,
     tool: { find: '', rep: '', re: false, probe: '', f: { content: true, keys: false, name: false }, aiConflicts: [], conflictSrc: null, healthStale: true, bpos: 'after_character_definition' },
     // AI 审查（只读）与「从冲突发起修复」：与 S.ai 完全分离，不复用「修改结果为空」语义
@@ -293,6 +293,8 @@ export function initializeEditor(runtime) {
   // 破限编排总开关：只有显式 false 才视为关闭，旧存档 / 脏值一律按启用处理
   CFG.jbEnabled = CFG.jbEnabled !== false;
   CFG.jbActiveProfile = typeof CFG.jbActiveProfile === 'string' ? CFG.jbActiveProfile : '';
+  // 已拉取模型列表：只保留非空字符串并去重，避免旧存档 / 手改配置带入脏值
+  CFG.models = [...new Set((Array.isArray(CFG.models) ? CFG.models : []).filter(m => typeof m === 'string').map(m => m.trim()).filter(Boolean))].sort().slice(0, 500);
   S.jbProfileSel = readJbProfiles(CFG.jbProfiles).some(profile => profile.id === CFG.jbActiveProfile)
     ? CFG.jbActiveProfile : '';
   S.limit = 300;
@@ -729,6 +731,18 @@ ${GUIDE}
    * 这里对**同一请求**最多再试两次（1.2s / 2.4s 退避），不消耗拒答 / 格式重试的轮次。
    */
   const TRANSIENT_ERROR = /\b(429|5\d\d)\b|Service Unavailable|Bad Gateway|Gateway Time-?out|rate limit|timed out|timeout|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|network error/i;
+  /** 上游不可用类错误：给用户可操作的排查提示，而不是只看到一句 Service Unavailable。 */
+  const UPSTREAM_UNAVAILABLE = /Service Unavailable|key pool|temporarily unavailable|Bad Gateway|Gateway Time-?out|\b50[234]\b/i;
+  function withUpstreamHint(err) {
+    const msg = String(err?.message || err || '');
+    if (!UPSTREAM_UNAVAILABLE.test(msg) || /上游接口暂时不可用/.test(msg)) return err;
+    const wrapped = new Error(`${msg}（上游接口暂时不可用，不是本扩展配置问题：请检查中转站 / 模型是否可用或额度，或在「设置」里换模型 / 接口后重试）`);
+    if (err && typeof err === 'object') {
+      if (err.refused) wrapped.refused = true;
+      if (err.timeout) wrapped.timeout = true;
+    }
+    return wrapped;
+  }
   async function askOnce(system, user, options) {
     let last;
     for (let i = 0; i < 3; i += 1) {
@@ -924,7 +938,7 @@ ${GUIDE}
       ]).finally(() => { if (timer) clearTimeout(timer); });
     } catch (err) {
       logAI.error('AI 请求失败', { model: CFG.mode === 'custom' ? CFG.model : '酒馆当前 API', format, retry, error: errMeta(err) });
-      throw err;
+      throw withUpstreamHint(err);
     }
     const reply = normalizeGenerateReply(raw);
     // issue #1 §5：只记 finish_reason / 是否 tool_calls / 工具名 / 文本长度，不记工具参数与正文
@@ -1409,7 +1423,8 @@ ${GUIDE}
           <div class="wbe-bar">${modeBtn('st')}${modeBtn('custom')}</div>
           ${row('接口地址', `<input class="nvui-input is-path" name="s_apiurl" value="${esc(c.apiurl)}" placeholder="https://api.openai.com/v1">`)}
           ${row('API Key', `<input class="nvui-input is-path" name="s_key" type="password" autocomplete="off" value="${esc(c.key)}" placeholder="sk-…">`)}
-          ${row('模型', `<input class="nvui-input is-path" name="s_model" list="wbe-models" value="${esc(c.model)}" placeholder="例如 gpt-4o-mini"><datalist id="wbe-models">${S.models.map(m => `<option value="${esc(m)}">`).join('')}</datalist>`)}
+          ${row('模型', `<input class="nvui-input is-path" name="s_model" list="wbe-models" value="${esc(c.model)}" placeholder="例如 gpt-4o-mini"><datalist id="wbe-models">${c.models.map(m => `<option value="${esc(m)}">`).join('')}</datalist>`)}
+          ${c.models.length ? row('已拉取模型', `<select class="nvui-input" name="s_modelpick" aria-label="已拉取的模型"><option value="">从已拉取的 ${c.models.length} 个模型中选择…</option>${c.models.map(m => `<option value="${esc(m)}"${m === c.model ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`) : ''}
           ${row('温度', `<input class="nvui-input is-number" name="s_temp" type="number" step="0.1" min="0" max="2" value="${esc(c.temp)}">`)}
           ${row('最大输出 tokens', `<input class="nvui-input is-number" name="s_max" type="number" step="256" min="256" value="${esc(c.maxTokens)}">`)}
           <div class="wbe-bar"><button type="button" class="nvui-btn is-ghost" data-a="setmodels">拉取模型列表</button><button type="button" class="nvui-btn is-secondary" data-a="settest">测试连接</button><span id="wbe-setmsg" class="nvui-hint"></span></div>
@@ -1509,10 +1524,22 @@ ${GUIDE}
   }
   function cfgSync(el) {
     const n = el.name;
-    if (n === 's_style') { CFG.style = el.value; $('#wbe-stylesum', root).text(el.value.trim() ? '已设置' : '未设置'); }
+    if (n === 's_modelpick') {
+      // 下拉选择已拉取的模型：回填输入框并同步持久化，空选项不覆盖手填模型名
+      if (!el.value) return;
+      CFG.model = el.value;
+      $('[name=s_model]', root).val(el.value);
+      if (CFG.mode === 'custom') $('#wbe-modesum', root).text(CFG.model || '自定义 API');
+      refreshAIMeta();
+    } else if (n === 's_style') { CFG.style = el.value; $('#wbe-stylesum', root).text(el.value.trim() ? '已设置' : '未设置'); }
     else {
       CFG[{ s_apiurl: 'apiurl', s_key: 'key', s_model: 'model', s_temp: 'temp', s_max: 'maxTokens' }[n]] = el.type === 'number' ? +el.value : el.value.trim();
-      if (n === 's_model' && CFG.mode === 'custom') $('#wbe-modesum', root).text(CFG.model || '自定义 API');
+      if (n === 's_model') {
+        if (CFG.mode === 'custom') $('#wbe-modesum', root).text(CFG.model || '自定义 API');
+        // 手填模型名时尽量让已拉取模型下拉同步显示
+        const pick = $('[name=s_modelpick]', root);
+        if (pick.length) pick.val(CFG.models.includes(CFG.model) ? CFG.model : '');
+      }
       if (n === 's_model' || n === 's_apiurl') refreshAIMeta();
     }
     const persisted = saveCfg();
@@ -4047,17 +4074,35 @@ ${GUIDE}
       }
       goEdit(target.uid); renderList();
     },
-    async setmodels() {
-      const base = CFG.apiurl.replace(/\/+$/, ''); if (!base) return toast.warning('先填写接口地址');
+    async setmodels(el) {
+      const base = String(CFG.apiurl || '').trim().replace(/\/+$/, ''); if (!base) return toast.warning('先填写接口地址');
       if (CFG.key && base.startsWith('http://') && !base.includes('localhost') && !base.includes('127.0.0.1')) {
         if (!confirm('警告：您正通过非加密的 HTTP 协议发送 API Key，可能被局域网窃听，是否继续？')) return;
       }
+      const btn = el && el.prop ? el : $('[data-a=setmodels]', root);
+      btn.prop('disabled', true);
       try {
         const r = await fetch(base + '/models', { headers: CFG.key ? { Authorization: 'Bearer ' + CFG.key } : {} });
-        const j = await r.json(); S.models = (j.data || j.models || []).map(m => m.id || m.name || m).filter(Boolean).sort();
-        $('#wbe-models', root).html(S.models.map(m => `<option value="${esc(m)}">`).join(''));
-        toast.success(`拉取到 ${S.models.length} 个模型`);
-      } catch (err) { logSet.warn('拉取模型列表失败', { base, error: errMeta(err) }); toast.error('拉取失败（可能被跨域限制），请手动输入模型名'); }
+        let j = null;
+        try { j = await r.json(); } catch { /* 非 JSON 响应按 HTTP 状态报错 */ }
+        const upstreamErr = j && (typeof j.error === 'string' ? j.error : j.error?.message);
+        if (!r.ok) throw new Error(upstreamErr || `HTTP ${r.status}${r.statusText ? ' ' + r.statusText : ''}`);
+        if (upstreamErr) throw new Error(upstreamErr);
+        const raw = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : Array.isArray(j) ? j : [];
+        const list = [...new Set(raw.map(m => String(m?.id || m?.name || m || '').trim()).filter(Boolean))].sort().slice(0, 500);
+        if (!list.length) { toast.warning('接口返回了 0 个模型，请手动输入模型名'); return; }
+        CFG.models = list;
+        saveCfg();
+        renderSet();
+        $('#wbe-setmsg', root).text(`已拉取 ${list.length} 个模型，可在「已拉取模型」下拉选择`);
+        toast.success(`拉取到 ${list.length} 个模型`);
+        logSet.info('拉取模型列表成功', { count: list.length });
+      } catch (err) {
+        logSet.warn('拉取模型列表失败', { base, error: errMeta(err) });
+        toast.error(`拉取失败：${err?.message || err}（也可能是跨域限制，可手动输入模型名）`);
+      } finally {
+        btn.prop('disabled', false);
+      }
     },
     async settest() {
       const m = $('#wbe-setmsg', root).text('测试中…');
