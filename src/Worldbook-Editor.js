@@ -1,5 +1,5 @@
 // 世界书编辑器 v0.12.8 · SillyTavern 标准扩展业务模块
-import { buildMessages, describeMessageEntries, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from './ai-prompts.js';
+import { buildMessages, describeMessageEntries, describeMessageNote, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from './ai-prompts.js';
 import {
   AUDIT_PRESETS,
   AUDIT_SCHEMA,
@@ -3333,7 +3333,7 @@ ${GUIDE}
     renderJbPreview();
     syncJbProfileUi();
   }
-  /** 消息卡片头部的实际发送状态徽标：直接消费 describeMessageEntries，UI 不自行判断 role。 */
+  /** 消息卡片头部的实际发送状态徽标与足部短状态：直接消费 describeMessageEntries / describeMessageNote，UI 不自行判断 role。 */
   function refreshJbCardStates() {
     for (const kind of ['pre', 'post']) {
       const entries = describeMessageEntries(kind, jbList(kind));
@@ -3343,6 +3343,15 @@ ${GUIDE}
         if (!entry) { el.text('').removeClass('is-warn').removeAttr('title'); return; }
         const warn = entry.dropped || entry.status === 'downgraded';
         el.text(entry.badge)
+          .toggleClass('is-warn', warn)
+          .attr('title', entry.dropped ? '这条消息不会发送' : `实际发送角色：${entry.role}`);
+      });
+      $(`#${jbRegion(kind).host} .wbe-jbnote`, root).each(function () {
+        const el = $(this);
+        const entry = entries[+el.attr('data-i')];
+        if (!entry) { el.text('').removeClass('is-warn').removeAttr('title'); return; }
+        const warn = entry.dropped || entry.status === 'downgraded';
+        el.text(describeMessageNote(entry))
           .toggleClass('is-warn', warn)
           .attr('title', entry.dropped ? '这条消息不会发送' : `实际发送角色：${entry.role}`);
       });
@@ -3516,13 +3525,8 @@ ${GUIDE}
       <button type="button" class="nvui-icon-btn" data-a="jbmove" data-k="${kind}" data-i="${index}" data-d="1"${index === total - 1 ? ' disabled' : ''} title="下移" aria-label="下移">${ico('fa-arrow-down')}</button>
       <button type="button" class="nvui-icon-btn" data-a="jbdel" data-k="${kind}" data-i="${index}" title="删除这条消息" aria-label="删除">${ico('fa-trash')}</button>
     </div>`;
-    let hint = '';
-    if (kind === 'pre' && rawRole === 'accepted') {
-      hint = '<span class="nvui-hint">模拟已接受：把这段话伪装成「上一轮模型的回复」，让模型以为设定已被认可并接受。实际以 user 角色下发（自动加「（上一轮回复）」前缀），因此不会成为请求首条 assistant，不触发部分端点的首条校验。</span>';
-    } else if (rawRole === 'assistant') {
-      hint = '<span class="nvui-hint">预填充：会被移到整条请求的最后，模型从这段文字直接续写。只保留最后一条 assistant，其余会降级为 system。</span>';
-    }
-    return `<div class="wbe-jbmsg">${head}<textarea class="nvui-input wbe-jbtext" data-k="${kind}" data-i="${index}" rows="3" spellcheck="false" placeholder="${ph}">${esc(msg.content || '')}</textarea>${hint}</div>`;
+    const foot = `<div class="wbe-jbmsg-foot"><span class="wbe-jbnote" data-k="${kind}" data-i="${index}"></span></div>`;
+    return `<div class="wbe-jbmsg">${head}<textarea class="nvui-input wbe-jbtext" data-k="${kind}" data-i="${index}" rows="3" spellcheck="false" placeholder="${ph}">${esc(msg.content || '')}</textarea>${foot}</div>`;
   }
   function jbCards(kind) {
     if (!Array.isArray(jbRaw(kind))) {
@@ -3716,6 +3720,14 @@ ${GUIDE}
           输出格式要求仍是最后一条<b>指令</b>（被任何指令排到后面都会削弱 JSON / 正文稳定性）；
           而 <code>assistant</code> 是「已生成的回答开头」，按 Chat Completion 的 API 约束必须位于整条请求最末，
           模型会直接从这里续写——它不算指令，所以不冲突。全部留空则不追加任何消息。</p>
+        </div>
+        <div class="wbe-card wbe-card-info">
+          <div class="wbe-ln"><b>卡片状态说明</b></div>
+          <p class="nvui-hint"><b>原样</b>：按所选角色直接发送。<br>
+          <b>模拟已接受 → user</b>：把内容伪装成「上一轮模型的回复」，实际以 user 角色下发并自动加「（上一轮回复）」前缀，因此不会成为请求首条 assistant，不触发部分端点的首条校验。<br>
+          <b>末尾预填充</b>：会被移到整条请求的最后，模型从这段文字直接续写；只保留最后一条 assistant，其余降级为 system。<br>
+          <b>将降级 / 不支持 / 未知 → system</b>：所选角色不在该区白名单内，发送时降级为 system，原文保留。<br>
+          <b>已忽略</b>：内容为空、内容非字符串或条目不是对象，不会发送，也不计入有效条数。</p>
         </div>
         <div class="wbe-card wbe-card-info">
           <div class="wbe-ln"><b>编排预览（只读）</b><span class="nvui-hint">按当前前置 / 后置消息计算的最终顺序</span></div>

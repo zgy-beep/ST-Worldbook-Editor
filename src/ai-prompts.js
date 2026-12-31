@@ -138,6 +138,28 @@ export function describeMessageEntries(kind, list) {
 }
 
 /**
+ * 卡片足部短状态：一句话说明这条消息实际如何发送，供消息卡片足部就地刷新。
+ * 与 badge 同源（消费 scanRegion 的 entry），UI 不自行推断；长解释统一放页面底部规则卡。
+ *
+ * @param {{dropped?:boolean, status?:string, configuredRole?:string, role?:string, reason?:string}|null} entry
+ * @returns {string}
+ */
+export function describeMessageNote(entry) {
+  if (!entry) return '';
+  if (entry.dropped) {
+    if (entry.reason === 'not-object') return '不会发送：条目不是对象';
+    if (entry.reason === 'non-string-content') return '不会发送：内容不是文本';
+    return '不会发送：内容为空';
+  }
+  if (entry.status === 'accepted') return `实际按 ${entry.role} 发送，自动加「（上一轮回复）」前缀`;
+  if (entry.status === 'prefill') return '移到请求最末，模型从这里直接续写';
+  if (entry.status === 'downgraded') {
+    return `原为 ${entry.configuredRole || '（空）'}，降级为 ${entry.role || 'system'} 发送`;
+  }
+  return `原样发送（${entry.role || 'system'}）`;
+}
+
+/**
  * 拼装酒馆助手 ordered_prompts 消息数组。
  *
  * 顺序固定为：前置消息（按用户顺序）→ 任务 system（含 style）→ 任务 user
