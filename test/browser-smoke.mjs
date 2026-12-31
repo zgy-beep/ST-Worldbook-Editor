@@ -3026,6 +3026,17 @@ try {
   assert.match(await page.evaluate(() => document.querySelector('#wbe-setmsg')?.textContent || ''), /401 Unauthorized/);
   await page.evaluate(() => { window.authErrorOnce = 0; });
 
+  // 0.35.1 回归：测试连接进行中设置页重绘（切换详细日志触发 renderSet），结果必须写到重绘后的状态行
+  await page.evaluate(() => { window.aiDelayMs = 3000; window.serverErrorOnce = 3; });
+  await page.locator('[data-a=settest]').click();
+  await page.locator('[data-a=logdebug]').click();
+  await page.waitForFunction(() => /上游接口暂时不可用/.test(document.querySelector('#wbe-setmsg')?.textContent || ''), null, { timeout: 60000 });
+  const redrawMsg = await page.evaluate(() => document.querySelector('#wbe-setmsg')?.textContent || '');
+  assert.match(redrawMsg, /Service Unavailable/);
+  assert.match(redrawMsg, /不是本扩展配置问题/);
+  await page.evaluate(() => { window.aiDelayMs = 0; window.serverErrorOnce = 0; });
+  await page.locator('[data-a=logdebug]').click();
+
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');
 } finally {

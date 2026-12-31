@@ -382,6 +382,15 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **测试连接结果在设置页重绘后丢失（0.35.1，2026-12-31，回归修复）**：实机复现——`settest` 捕获 `const m = $('#wbe-setmsg', root)` 后请求最长 120s，
+  期间「拉取模型列表」完成触发 `renderSet()` 重建设置页 DOM，`m` 指向已脱离 DOM 的旧节点，测试结果写进死节点，状态行永远停在旧文案。
+  修复：`settest` 成功 / 失败完成时重新查询 `\$('#wbe-setmsg', root)` 写入，按钮恢复改 `\$('[data-a=settest]', root).prop('disabled', false).html('测试连接')`；
+  `setmodels` 的 `finally` 同样重新查询按钮（其成功路径 `renderSet\(\)` 会重建 DOM）。
+  测试：`ui-contract` 0.35.1 守卫（禁止捕获旧状态行节点、完成时重新查询状态行 / 按钮）、
+  冒烟新增「测试连接进行中切换详细日志触发 `renderSet`」并断言重绘后状态行仍显示上游错误与排查提示；测试总数 208。
+  变异验证 5 项全部捕获（settest 成功 / 失败路径写回旧节点、两个按钮写回旧节点、冒烟重绘场景恢复旧写法后失败）。
+  **实机验收坑**：验收脚本里「拉取模型列表」的等待条件不能依赖已持久化的旧模型列表（上次验收已把 `models` 存盘，下拉一开始就有 4 项），
+  否则等待立即通过、后续动作与慢返回的拉取并发，掩盖真实时序；这也正是本次 bug 的触发条件。
 - **自定义 API 状态提示与上游错误分类提示（0.35.0，2026-12-31）**：设置页 `c.mode === 'st'` 时模式按钮下渲染 `#wbe-sthint`（自定义配置暂不生效）；`ask()` 自定义分支对 `/\/chat\/completions\/?$/i` 结尾的接口地址快速报错（酒馆后端会二次拼接导致 404），`setmodels` 拉取时去掉该后缀仍可拉模型；
   `withUpstreamHint` 重构为分类提示：`UPSTREAM_UNAVAILABLE`（Service Unavailable / key pool / Bad Gateway / 50x）与 `UPSTREAM_HINTS` 三类（鉴权 40[13] / unauthorized / invalid api key；insufficient_quota / quota / 余额 / billing；模型 not found / 不存在 / invalid model），已带提示的错误不重复追加；
   `setmodels` 与 `settest` 请求期间禁用按钮并显示 spinner（结束后还原按钮内容），`settest` 改走 `askOnce`（与真实任务相同的退避重试路径）。

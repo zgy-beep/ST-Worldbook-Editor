@@ -898,11 +898,15 @@ test('0.35.0 custom API fields communicate state and upstream errors get actiona
   assert.ok(setmodels.includes(".replace(/\\/chat\\/completions\\/?$/i, '')"));
   // 拉取 / 测试按钮的加载状态
   assert.match(setmodels,/拉取中…/);
-  assert.match(setmodels,/btn\.prop\('disabled', false\)\.html\(oldBtn\)/);
+  assert.match(setmodels,/\$\('\[data-a=setmodels\]', root\)\.prop\('disabled', false\)\.html\('拉取模型列表'\)/);
   const settest=editor.match(/async settest\(el\) \{[\s\S]*?\n    \},/)?.[0] || '';
   assert.match(settest,/await askOnce\('你是测试助手。', '只回复：OK'\)/);
   assert.match(settest,/测试中…/);
-  assert.match(settest,/btn\.prop\('disabled', false\)\.html\(oldBtn\)/);
+  // 请求期间设置页可能重绘：完成时必须重新查询状态行与按钮，不得捕获旧节点
+  assert.doesNotMatch(settest,/const m = \$\('#wbe-setmsg/);
+  assert.match(settest,/\$\('#wbe-setmsg', root\)\.text\(`成功（/);
+  assert.match(settest,/\$\('#wbe-setmsg', root\)\.text\('失败：'/);
+  assert.match(settest,/\$\('\[data-a=settest\]', root\)\.prop\('disabled', false\)\.html\('测试连接'\)/);
   // 上游错误分类提示：不可用 / 鉴权 / 配额 / 模型不存在，且不重复追加
   const hintBlock=editor.match(/const UPSTREAM_UNAVAILABLE[\s\S]*?\n  \}/)?.[0] || '';
   const hint=hintBlock.match(/function withUpstreamHint\(err\) \{[\s\S]*?\n  \}/)?.[0] || '';

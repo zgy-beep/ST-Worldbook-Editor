@@ -4096,7 +4096,6 @@ ${GUIDE}
         if (!confirm('警告：您正通过非加密的 HTTP 协议发送 API Key，可能被局域网窃听，是否继续？')) return;
       }
       const btn = el && el.prop ? el : $('[data-a=setmodels]', root);
-      const oldBtn = btn.html();
       btn.prop('disabled', true).html('<span class="nvui-spinner" aria-hidden="true"></span> 拉取中…');
       try {
         const r = await fetch(base + '/models', { headers: CFG.key ? { Authorization: 'Bearer ' + CFG.key } : {} });
@@ -4118,18 +4117,21 @@ ${GUIDE}
         logSet.warn('拉取模型列表失败', { base, error: errMeta(err) });
         toast.error(`拉取失败：${err?.message || err}（也可能是跨域限制，可手动输入模型名）`);
       } finally {
-        btn.prop('disabled', false).html(oldBtn);
+        // 成功路径 renderSet 会重建设置页：完成后重新查询按钮，避免写回已脱离 DOM 的旧节点
+        $('[data-a=setmodels]', root).prop('disabled', false).html('拉取模型列表');
       }
     },
     async settest(el) {
-      const m = $('#wbe-setmsg', root).text('测试中…');
+      $('#wbe-setmsg', root).text('测试中…');
       const btn = el && el.prop ? el : $('[data-a=settest]', root);
       const oldBtn = btn.html();
       btn.prop('disabled', true).html('<span class="nvui-spinner" aria-hidden="true"></span> 测试中…');
-      // 与真实任务同路径（askOnce）：上游瞬时故障同样退避重试，测试结果才可信
-      try { const t0 = Date.now(), r = await askOnce('你是测试助手。', '只回复：OK'); m.text(`成功（${Date.now() - t0}ms）：${String(r).slice(0, 40)}`); logAI.info('AI 连接测试成功', { ms: Date.now() - t0 }); }
-      catch (err) { logAI.error('AI 连接测试失败', { error: errMeta(err) }); m.text('失败：' + (err.message || err)); }
-      finally { btn.prop('disabled', false).html(oldBtn); }
+      // 与真实任务同路径（askOnce）：上游瞬时故障同样退避重试，测试结果才可信。
+      // 请求可能长达两分钟：完成时必须重新查询状态行 / 按钮，否则期间设置页重绘
+      // （切换模式、拉取模型完成等）会让结果写进已脱离 DOM 的旧节点，用户永远看不到。
+      try { const t0 = Date.now(), r = await askOnce('你是测试助手。', '只回复：OK'); $('#wbe-setmsg', root).text(`成功（${Date.now() - t0}ms）：${String(r).slice(0, 40)}`); logAI.info('AI 连接测试成功', { ms: Date.now() - t0 }); }
+      catch (err) { logAI.error('AI 连接测试失败', { error: errMeta(err) }); $('#wbe-setmsg', root).text('失败：' + (err.message || err)); }
+      finally { $('[data-a=settest]', root).prop('disabled', false).html('测试连接'); }
     },
     tfind() { const h = findHits(); $('#wbe-tmsg', root).text(h.length ? `命中 ${h.length} 个条目：` + h.slice(0, 6).map(x => A.name(x.e)).join('、') + (h.length > 6 ? '…' : '') : '没有命中'); $('#wbe-tsum', root).text(h.length ? `命中 ${h.length} 条` : ''); },
     async treplace() {
