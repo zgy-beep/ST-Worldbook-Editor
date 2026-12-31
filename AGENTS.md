@@ -389,6 +389,10 @@ npm run test:browser
   `jbCard` 移除卡片内长解释 hint，改输出 `wbe-jbmsg-foot` + `wbe-jbnote`；`jbHTML` 在「实际消息顺序」后新增「卡片状态说明」规则卡收纳长解释；样式新增 `.wbe-jbmsg-foot` / `.wbe-jbnote` / `.wbe-jbnote.is-warn`。
   测试：`ai-prompts` 新增 `describeMessageNote` 用例、`ui-contract` 0.31.0 守卫（纯函数分支文案、`refreshJbCardStates` 足部循环选择器与调用、`jbCard` 足部元素且无旧长解释、规则卡、CSS 选择器）、冒烟覆盖规则卡存在、空消息警示短状态、输入去抖更新且不重建 textarea、角色切换立即更新、后置 assistant 降级 / 预填充短状态与悬停提示、清空清理；测试总数 203。
   变异验证 8 项全部捕获（accepted 文案缺失、non-string 与 empty 原因互换、prefill 文案缺失、downgraded 不说明原角色、`refreshJbCardStates` 不更新足部、`jbCard` 缺少足部、卡片内放回长解释、警示色样式缺失）；首次「不更新足部」漏检，守卫补断言 `$(`#${jbRegion(kind).host} .wbe-jbnote`, root).each(...)` 后捕获。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：底部展示「卡片状态说明」规则卡；初始 4 前置短状态为原样发送（2 system + 2 user）、后置原样发送（system），卡片内无 `.nvui-hint`；
+  新增空前置后「不会发送：内容为空」（警示色 + 悬停），输入后短状态不立即变、textarea 未重建，约 120ms 后「原样发送（system）」；切角色为「模拟已接受」后立即变为「实际按 user 发送，自动加「（上一轮回复）」前缀」（无警示色，悬停实际发送角色 user）；
+  后置两条 assistant 依次为「原为 assistant，降级为 system 发送」（警示色）与「移到请求最末，模型从这里直接续写」（无警示色，悬停实际发送角色 assistant）；
+  恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
 - **破限消息输入去抖更新摘要与预览（0.30.0，2026-12-30）**：新增 `JB_INPUT_DEBOUNCE_MS = 120`、`jbSumTimer`、`cancelJbSumRefresh()`、`scheduleJbSumRefresh()`；
   `jbSync(el, evType)` 的文本域分支立即 `saveCfg()` + `invalidateJbPresetUpdate()`，`evType === 'input'` 时只 `scheduleJbSumRefresh()`，`change` 立即 `refreshJbSum()`；角色下拉分支保持立即保存 + 刷新；委托调用点传 `ev.type`；
   `refreshJbSum()` 开头 `cancelJbSumRefresh()`，结构操作 / 角色切换 / change 都会取消待定定时器。
