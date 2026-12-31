@@ -391,6 +391,8 @@ npm run test:browser
   变异验证 5 项全部捕获（settest 成功 / 失败路径写回旧节点、两个按钮写回旧节点、冒烟重绘场景恢复旧写法后失败）。
   **实机验收坑**：验收脚本里「拉取模型列表」的等待条件不能依赖已持久化的旧模型列表（上次验收已把 `models` 存盘，下拉一开始就有 4 项），
   否则等待立即通过、后续动作与慢返回的拉取并发，掩盖真实时序；这也正是本次 bug 的触发条件。
+  实机证据（MutationObserver 记录 `#wbe-setmsg` 文本时间线）：「拉取模型列表」真实 `GET /models` 约 2s 返回，成功路径 `renderSet()` 在「测试连接」进行中重建设置页 DOM，
+  `settest` 结束后结果写进已脱离 DOM 的旧节点（状态行停在旧文案）；并发场景的完整实机复验因用户正在使用该实例（已切新中转站）未做写操作，以冒烟确定性场景与变异验证代替。
 - **自定义 API 状态提示与上游错误分类提示（0.35.0，2026-12-31）**：设置页 `c.mode === 'st'` 时模式按钮下渲染 `#wbe-sthint`（自定义配置暂不生效）；`ask()` 自定义分支对 `/\/chat\/completions\/?$/i` 结尾的接口地址快速报错（酒馆后端会二次拼接导致 404），`setmodels` 拉取时去掉该后缀仍可拉模型；
   `withUpstreamHint` 重构为分类提示：`UPSTREAM_UNAVAILABLE`（Service Unavailable / key pool / Bad Gateway / 50x）与 `UPSTREAM_HINTS` 三类（鉴权 40[13] / unauthorized / invalid api key；insufficient_quota / quota / 余额 / billing；模型 not found / 不存在 / invalid model），已带提示的错误不重复追加；
   `setmodels` 与 `settest` 请求期间禁用按钮并显示 spinner（结束后还原按钮内容），`settest` 改走 `askOnce`（与真实任务相同的退避重试路径）。
