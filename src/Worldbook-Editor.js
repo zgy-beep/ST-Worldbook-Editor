@@ -1468,6 +1468,7 @@ ${GUIDE}
           ${c.models.length ? row('已拉取模型', `<select class="nvui-input" name="s_modelpick" aria-label="已拉取的模型"><option value="">从已拉取的 ${c.models.length} 个模型中选择…</option>${c.models.map(m => `<option value="${esc(m)}"${m === c.model ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`) : ''}
           ${row('温度', `<input class="nvui-input is-number" name="s_temp" type="number" step="0.1" min="0" max="2" value="${esc(c.temp)}">`)}
           ${row('最大输出 tokens', `<input class="nvui-input is-number" name="s_max" type="number" step="256" min="256" value="${esc(c.maxTokens)}">`)}
+          <p class="nvui-hint">思考型模型建议 ≥ 16384（推理也占输出预算）；不足时 JSON 任务会自动加大预算重试一次</p>
           <div class="wbe-bar"><button type="button" class="nvui-btn is-ghost" data-a="setmodels">拉取模型列表</button><button type="button" class="nvui-btn is-secondary" data-a="settest">测试连接</button><span id="wbe-setmsg" class="nvui-hint"></span></div>
         </div></div>
       </div>
