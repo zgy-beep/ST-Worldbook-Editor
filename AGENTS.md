@@ -390,6 +390,13 @@ npm run test:browser
   测试：`ui-contract` 0.34.0 守卫（`models` 默认值、datalist 数据源、可见下拉标记与三元条件、`cfgSync` 下拉回填与手填同步、`setmodels` 校验 / 保存 / 重绘 / 错误文案、禁止 `S.models`、`withUpstreamHint` 与 `ask` 调用）、`runtime` 默认值断言、冒烟覆盖拉取模型写入 datalist / 下拉 / 设置、选择回填输入框、重绘后恢复、200 响应 `{error}` 不覆盖旧列表、上游 Service Unavailable 提示；测试总数 206。
   变异验证 9 项全部捕获（`setmodels` 不重绘、不校验 200 的 `error`、不校验 HTTP 状态、下拉选择不回填输入框、去掉上游提示、隐藏已拉取下拉、不读取持久化列表、去掉 `models` 默认字段；另 1 项冒烟验证 `setmodels` 不重绘时下拉场景失败）。
   **冒烟坑**：冒烟有全局断言禁止非本地源请求，模型接口 URL 用 `origin + '/mock/v1'` 并通过 `page.route` 拦截；设置页接口折叠卡可能已折叠，填表前先确认 `#wbe-acc-api.is-open`。
+  实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实设置 `mode=custom` / `apiurl=https://casino.soliumbra.com/api/relay/v1` / `model=gemini-4-hydrogen`）：初始无可见模型下拉、datalist 0 项；
+  点「拉取模型列表」真实 `GET /models` 200 返回 3 个模型，datalist 3 项、可见下拉 4 项（占位 + 3 模型）且选中当前模型，提示「已拉取 3 个模型，可在「已拉取模型」下拉选择」；
+  下拉选择 `gemini-3.8-flash` 后输入框与接口摘要同步，刷新页面重开面板后下拉仍为 4 项且选中 `gemini-3.8-flash`；真实请求（条目页「提取关键词」，模型 `gemini-3.8-flash`）到达 `POST /api/backends/chat-completions/generate`，
+  酒馆后端返回 `{"error":{"message":"Service Unavailable"}}`（含 2 次退避重试），吐司显示「生成失败：Service Unavailable（上游接口暂时不可用，不是本扩展配置问题…）」；
+  链路不通根因在中转站：直接向 `https://casino.soliumbra.com/api/relay/v1/chat/completions` 对 3 个模型发真实请求均返回 503（`gemini-4-hydrogen` → `Assigned Google egress is temporarily unavailable`；另两个 → `Casino Google key pool is not currently available`），`/models` 仍 200，属上游 key 池 / 出口不可用，非扩展配置问题；
+  恢复模型为 `gemini-4-hydrogen` 并停服后按快照还原 `settings.json`（与验收前逐字节一致，4 前置 / 1 后置、无 `models` 字段），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+  **实机验收坑**：第一次跑验收时还原步骤在面板已打开状态下重复调用 `__wbeOpen()` 且未切回设置页，导致找不到 `s_modelpick`；还原前先点 `#wbe-tab-set` 并确认 `#wbe-acc-api.is-open`。验收需自行启动酒馆（用户已关闭其 8000 端口实例），结束后停服并按快照还原 `settings.json`。
 - **键盘可达性：列表行操作与面板 Enter 提交（0.33.0，2026-12-31）**：条目行 `.wbe-row` 加 `tabindex="0"` 与 `aria-current`（`updateRowSelection` 同步所有行的类与属性）；
   委托 `root.on('keydown', '.wbe-row', ...)` 忽略内部 `input / button / select / textarea / label / .wbe-grip`，Enter / 空格 `select(uid)`，方向键 / Home / End 在 `#wbe-items .wbe-row` 间移动焦点；
   `.wbe-hrow` / `.wbe-hitrow` / `.wbe-audit-tr` 加 `tabindex="0" role="button"`，通用 `root.on('keydown', '[data-a]', ...)` 跳过原生控件后 Enter / 空格 `this.click()`；
