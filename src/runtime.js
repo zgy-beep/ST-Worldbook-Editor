@@ -29,6 +29,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   temp: 0.7,
   // 0.35.4：思考型模型的推理也占输出预算，4096 常常不够（实机：推理耗尽 4092 tokens 后正文为空 / JSON 截断）
   maxTokens: 16384,
+  // 0.37.0：批量审查同时进行的 AI 请求数（1–5）；429 / 5xx 在 askOnce 里已有退避重试
+  aiConcurrency: 2,
   style: '',
   presets: [],
   sort: '',
