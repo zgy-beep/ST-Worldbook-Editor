@@ -966,9 +966,14 @@ ${GUIDE}
     if (!reply.text.trim()) {
       const names = reply.tools.join('、');
       logAI.warn('AI 返回空文本', { finish: reply.finish || 'unknown', toolCalls: reply.tools.length, tools: names, chars: 0 });
-      throw new Error(reply.tools.length
-        ? `上游仅返回工具调用（${names}${reply.finish ? ` / finish_reason: ${reply.finish}` : ''}），未返回可解析文本。请在酒馆预设中关闭该工具（如 game_content），或换一个不注入工具的预设后重试。`
-        : '模型未返回任何文本（可能只返回了工具调用或被截断），请检查预设 / 模型后重试');
+      if (reply.tools.length) {
+        throw new Error(`上游仅返回工具调用（${names}${reply.finish ? ` / finish_reason: ${reply.finish}` : ''}），未返回可解析文本。请在酒馆预设中关闭该工具（如 game_content），或换一个不注入工具的预设后重试。`);
+      }
+      if (String(reply.finish).toLowerCase() === 'stop') {
+        // 实机证据：思考型模型把 max_tokens 全部耗在推理上，正文为空、finish 仍是 stop
+        throw new Error('模型未返回任何文本（finish_reason: stop）：思考型模型常把输出预算耗在推理上。可在「设置」里调大「最大输出 tokens」，或换用非思考模型 / 精简预设后重试');
+      }
+      throw new Error('模型未返回任何文本（可能被截断），请检查预设 / 模型后重试');
     }
     if (reply.tools.length) {
       logAI.warn('AI 同时返回工具调用与文本，已按文本解析', { finish: reply.finish || 'unknown', toolCalls: reply.tools.length });
@@ -4240,7 +4245,12 @@ ${GUIDE}
         };
         st.text(S.tool.aiConflicts.length ? `发现 ${S.tool.aiConflicts.length} 处潜在矛盾` : '未发现明显冲突');
         renderConflicts();
-      } catch (err) { logAI.error('AI 冲突审查失败', { error: errMeta(err) }); st.text(''); toast.error('审查失败：' + (err.message || err)); }
+      } catch (err) {
+        logAI.error('AI 冲突审查失败', { error: errMeta(err) });
+        // toast 几秒就消失：状态行必须保留错误摘要，否则看起来像「没有任何反应」
+        st.text('审查失败：' + String(err?.message || err).slice(0, 80));
+        toast.error('审查失败：' + (err.message || err));
+      }
       el.prop('disabled', false);
     },
     // —— AI 审查（只读）与快速修复 ——

@@ -201,6 +201,7 @@ window.TavernHelper = {
       pending:[{summary:'港口扩建年份',reason:'原文没有给出'}]
     });
     if (replyKind==='fix') return JSON.stringify([{uid:100,content:'第 1 条填充内容（已按 A 改写）。'}]);
+    if (replyKind==='empty-stop') return {content:'',finish_reason:'stop'};
     if (replyKind==='toolcall') return {content:'',finish_reason:'tool_calls',
       tool_calls:[{type:'function',function:{name:'game_content',arguments:'{"secret":"不应被当正文"}'}}]};
     if (replyKind==='blocked') return 'blockReason: PROHIBITED_CONTENT blockReasonMessage: The prompt contains sensitive words that violate the policy.';
@@ -3036,6 +3037,21 @@ try {
   assert.match(redrawMsg, /不是本扩展配置问题/);
   await page.evaluate(() => { window.aiDelayMs = 0; window.serverErrorOnce = 0; });
   await page.locator('[data-a=logdebug]').click();
+
+  // 0.35.2：空文本（思考耗尽）错误带可操作提示；冲突审查失败时状态行保留错误摘要而不是清空
+  await clickTab('tool');
+  await page.waitForFunction(() => !!document.querySelector('[data-a=aiconflict]'));
+  if (!(await page.locator('#wbe-acc-health').evaluate(el => el.classList.contains('is-open')))) {
+    await page.locator('#wbe-acc-health .nvui-acc-head').click();
+    await page.waitForFunction(() => document.querySelector('#wbe-acc-health')?.classList.contains('is-open'));
+  }
+  await page.evaluate(() => { replyKind = 'empty-stop'; });
+  await page.locator('[data-a=aiconflict]').click();
+  await page.waitForFunction(() => /思考型模型/.test(document.querySelector('#wbe-cf-status')?.textContent || ''));
+  const cfStatus = await page.evaluate(() => document.querySelector('#wbe-cf-status')?.textContent || '');
+  assert.match(cfStatus, /最大输出 tokens/);
+  assert.match(cfStatus, /审查失败：模型未返回任何文本/);
+  await page.waitForFunction(() => [...document.querySelectorAll('.nvui-toast')].some(n => /审查失败：模型未返回任何文本/.test(n.textContent || '')));
 
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');

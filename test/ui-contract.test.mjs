@@ -920,6 +920,16 @@ test('0.35.0 custom API fields communicate state and upstream errors get actiona
   assert.ok(hintBlock.includes('/不是本扩展配置问题|请检查「设置」里的 API Key|请检查中转站的额度|换成已拉取列表中的模型名/'));
 });
 
+test('0.35.2 empty upstream text gets actionable hints and conflict status keeps the error',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  assert.match(editor,/String\(reply\.finish\)\.toLowerCase\(\) === 'stop'/);
+  assert.match(editor,/思考型模型常把输出预算耗在推理上/);
+  assert.match(editor,/可在「设置」里调大「最大输出 tokens」，或换用非思考模型 \/ 精简预设后重试/);
+  const cf=editor.match(/async aiconflict\(el\) \{[\s\S]*?\n    \},/)?.[0] || '';
+  assert.match(cf,/审查失败：' \+ String\(err\?\.message \|\| err\)\.slice\(0, 80\)/);
+  assert.doesNotMatch(cf,/st\.text\(''\)/);
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用

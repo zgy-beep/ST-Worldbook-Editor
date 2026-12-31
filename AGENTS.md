@@ -382,6 +382,12 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **冲突审查无反应的根因修复（0.35.2，2026-12-31）**：实机确认「AI 深度事实矛盾与冲突审查」无反应的根因是上游思考型模型
+  （pg-gemini-3.8-flash）把 max_tokens 全部耗在推理上返回空正文（content: '' / finish stop / completion_tokens 4092），
+  `aiconflict` 失败路径 `st.text('')` 清空状态行 + toast 转瞬即逝。
+  修复：`ask()` 空文本分支按 finish_reason 给出可操作提示（stop → 调大「最大输出 tokens」或换非思考模型）；`aiconflict` 失败路径状态行保留「审查失败：…」摘要（80 字截断）。
+  测试：`ui-contract` 0.35.2 守卫（stop 分支提示、禁止 `st.text('')`）、冒烟新增 `empty-stop` 响应场景断言状态行与 toast；测试总数 208。
+  变异验证 3 项全部捕获（stop 提示去掉、状态行清空旧行为、冒烟旧行为失败）。
 - **测试连接结果在设置页重绘后丢失（0.35.1，2026-12-31，回归修复）**：实机复现——`settest` 捕获 `const m = $('#wbe-setmsg', root)` 后请求最长 120s，
   期间「拉取模型列表」完成触发 `renderSet()` 重建设置页 DOM，`m` 指向已脱离 DOM 的旧节点，测试结果写进死节点，状态行永远停在旧文案。
   修复：`settest` 成功 / 失败完成时重新查询 `\$('#wbe-setmsg', root)` 写入，按钮恢复改 `\$('[data-a=settest]', root).prop('disabled', false).html('测试连接')`；
