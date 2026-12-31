@@ -1,6 +1,7 @@
 // 世界书编辑器 v0.12.8 · SillyTavern 标准扩展业务模块
 import { buildMessages, describeMessageEntries, describeMessageNote, detectRefusal, parseAIJSON, parseConflictTable, previewMessagePlan, splitTextForRetry } from './ai-prompts.js';
 import {
+  auditBudgetFor,
   AUDIT_PRESETS,
   AUDIT_SCHEMA,
   AUDIT_SYSTEM,
@@ -23,6 +24,7 @@ import {
   parseAuditMarkdown,
   restoreSavedAudit,
 } from './audit-report.js';
+import { clampConcurrency, runPool } from './concurrency.js';
 import { classifyKeyword, isRedosPattern } from './health-rules.js';
 import { errMeta, getLogger, safeLogText } from './logger.js';
 import { simulateTrigger } from './trigger-sim.js';
@@ -1518,6 +1520,8 @@ ${GUIDE}
           ${row('温度', `<input class="nvui-input is-number" name="s_temp" type="number" step="0.1" min="0" max="2" value="${esc(c.temp)}">`)}
           ${row('最大输出 tokens', `<input class="nvui-input is-number" name="s_max" type="number" step="256" min="256" value="${esc(c.maxTokens)}">`)}
           <p class="nvui-hint">思考型模型建议 ≥ 16384（推理也占输出预算）；不足时 JSON 任务会自动加大预算重试一次</p>
+          ${row('并发请求数', `<input class="nvui-input is-number" name="s_conc" type="number" step="1" min="1" max="5" value="${esc(c.aiConcurrency)}">`)}
+          <p class="nvui-hint">批量审查同时进行的 AI 请求数（1–5），分批超限时排队执行；批量大小按最大输出 tokens 自适应。429 / 5xx 已自动退避重试。</p>
           <div class="wbe-bar"><button type="button" class="nvui-btn is-ghost" data-a="setmodels">拉取模型列表</button><button type="button" class="nvui-btn is-secondary" data-a="settest">测试连接</button><span id="wbe-setmsg" class="nvui-hint"></span></div>
         </div></div>
       </div>
@@ -1634,6 +1638,9 @@ ${GUIDE}
       $('[name=s_model]', root).val(el.value);
       if (CFG.mode === 'custom') $('#wbe-modesum', root).text(CFG.model || '自定义 API');
       refreshAIMeta();
+    } else if (n === 's_conc') {
+      // 批量审查并发数：收敛到 1–5，防手填越界
+      CFG.aiConcurrency = clampConcurrency(el.value);
     } else if (n === 's_style') { CFG.style = el.value; $('#wbe-stylesum', root).text(el.value.trim() ? '已设置' : '未设置'); }
     else {
       CFG[{ s_apiurl: 'apiurl', s_key: 'key', s_model: 'model', s_temp: 'temp', s_max: 'maxTokens' }[n]] = el.type === 'number' ? +el.value : el.value.trim();
@@ -2036,7 +2043,8 @@ ${GUIDE}
       }
     }
     if (a.withChar && !character) toast.info('没有读取到角色卡，本次只审查世界书内部一致性');
-    const batches = batchAuditEntries(targets);
+    const auditBudget = auditBudgetFor(CFG.maxTokens);
+    const batches = batchAuditEntries(targets, auditBudget);
     const chars = targets.reduce((sum, entry) => sum + (typeof entry.content === 'string' ? entry.content.length : 0), 0);
     const truncated = targets.filter(entry => auditEntryView(entry).truncated).length;
     a.busy = true; a.cancel = false; a.report = null; a.meta = null; a.selected.clear();
@@ -2044,7 +2052,7 @@ ${GUIDE}
     clearSavedAudit();
     a.status = batches.length > 1 ? `审查中 1/${batches.length}…` : '审查中…';
     renderAudit();
-    logAI.info('AI 审查开始', { entries: targets.length, batches: batches.length, chars, withChar: !!character });
+    logAI.info('AI 审查开始', { entries: targets.length, batches: batches.length, chars, withChar: !!character, budget: auditBudget, concurrency: clampConcurrency(CFG.aiConcurrency) });
     const parts = [];
     const skipped = [];
     let failed = 0, degraded = false;
@@ -2103,21 +2111,31 @@ ${GUIDE}
     }
 
     try {
-      for (let i = 0; i < batches.length && !a.cancel && auditBook === S.book; i++) {
-        a.status = batches.length > 1 ? `审查中 ${i + 1}/${batches.length}…` : '审查中…';
+      // 0.37.0：批量审查按 CFG.aiConcurrency 限流并发；结果按序收集，失败计 failed 不炸整轮，
+      // 取消 / 切书后未开始的批次不再执行（runPool 的 shouldStop）。
+      const { results, stopped } = await runPool(batches.map((batchEntries, i) => async () => {
+        const outcome = await auditWithFallback(batchEntries, i + 1, batches.length);
+        // 取消后完成的在途批次：丢弃结果（与原顺序版「完成后检查再决定是否采用」的语义一致），
+        // 避免取消后被在途回包冒充出一份报告。
+        if (a.cancel) return { parts: [], skipped: [] };
+        a.status = batches.length > 1 ? `审查中 ${i + 1}/${batches.length} 批…` : '审查中…';
         renderAudit();
-        try {
-          const outcome = await auditWithFallback(batches[i], i + 1, batches.length);
-          if (a.cancel) break;
-          parts.push(...outcome.parts);
-          skipped.push(...outcome.skipped);
-          if (outcome.parts.some(part => part.meta.degraded)) degraded = true;
-        } catch (err) {
+        return outcome;
+      }), CFG.aiConcurrency, { shouldStop: () => a.cancel || auditBook !== S.book });
+      for (const r of results) {
+        if (!r) continue; // 已取消 / 切书：该批未执行
+        if (!r.ok) {
           failed += 1;
-          logAI.warn('审查批次失败', { batch: i + 1, total: batches.length, error: errMeta(err) });
-          if (batches.length === 1) throw err;
+          logAI.warn('审查批次失败', { error: errMeta(r.error) });
+          if (batches.length === 1) throw r.error;
+          continue;
         }
+        const outcome = r.value;
+        parts.push(...outcome.parts);
+        skipped.push(...outcome.skipped);
+        if (outcome.parts.some(part => part.meta.degraded)) degraded = true;
       }
+      if (stopped && !parts.length && !a.cancel) a.status = a.status || '审查已停止';
       // 取消发生在第一批完成前：不要用空报告冒充「未发现矛盾」；切书后的结果一律丢弃
       if (a.cancel && !parts.length) {
         a.report = null;

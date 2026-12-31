@@ -382,6 +382,14 @@ npm run test:browser
   实机验收（ST 1.19.0，`http://127.0.0.1:8000`，Junction 加载，真实编排 4 前置 / 1 后置）：新增前置后焦点落在新卡片文本域（索引 4），删除后焦点落到上一条（索引 3）；
   聚焦第 2 条选中 2 个字符后下移 → 焦点跟随到索引 2 且选区保持 0–2，上移还原后焦点与选区回到索引 1；第 3 张卡片下移前后 `.nvui-panel-body` 滚动保持（614 → 614）；
   恢复后设置与验收前一致（磁盘 `settings.json` 复核 4 前置 / 1 后置 / 2 自定义预设 / 0 命名配置、无 `jbView`），覆盖层正常隐藏，无扩展报错（仅宿主 unload 提示）。
+- **批量审查并发限流与分批预算自适应（0.37.0，2026-12-31）**：新增零依赖模块 `src/concurrency.js`（`clampConcurrency` 收敛 1–5 / `runPool` 并发池：结果按序、失败按位收集 `{ok,error}`、`shouldStop` 取消后未开始任务不再执行）；
+  `CFG.aiConcurrency` 默认 2（设置页 `s_conc` 数字输入 + 收敛，cfgSync 专属分支）；审查循环改 `runPool(batches.map(...), CFG.aiConcurrency, { shouldStop: () => a.cancel || auditBook !== S.book })`，
+  单批失败计 `failed` 不炸整轮（单批世界书仍上抛原始错误）；取消后完成的在途批次丢弃结果（`if (a.cancel) return { parts: [], skipped: [] }`），与原顺序版语义一致；
+  `auditBudgetFor(maxTokens)`（tokens × 1.5，clamp 6000–24000，非法回落 `AUDIT_BATCH_CHARS`）作为审查分批字符预算。
+  测试：`test/concurrency.test.mjs` 新文件 6 项（按序收集 / 峰值并发 / 单批失败 / shouldStop / 空任务与非法并发 / clamp 边界）、`audit-prompts.test.mjs` 新增 `auditBudgetFor` 7 断言、
+  `ui-contract` 0.37.0 守卫（runtime 默认值、budget 函数、import、runPool 调用、取消丢弃、s_conc 行与收敛）、冒烟新增 s_conc 3 / 9→5 / 2 持久化场景；测试总数 220。
+  变异验证 6 项全部捕获（取消后仍采用在途结果、并发数不收敛、预算固定、单批失败不上抛、预算函数固定值、并发池不限流）。
+  **测试坑**：审查取消场景期望「未生成报告」，并发池第一版把取消后才完成的在途回包也收进报告——恢复原语义后冒烟转绿。
 - **接口配置 Profile、模型健康探针与会话用量统计（0.36.0，2026-12-31）**：`CFG.apiProfiles`（上限 20，初始化形状清洗，含 Key 不进配置备份）；
   设置页新增接口配置下拉 + 名称输入 + 保存（`apipsave`，同名覆盖走 `confirmInline`）/ 应用（`apipapply`，写 apiurl/key/model 并清空 `CFG.models` 提示重新拉取）/ 删除（`apipdel`，内联确认）；
   `#wbe-apipname` Enter 提交保存；新增「检测模型可用性」（`apipprobe`）：当前模型排最前，对前 10 个已拉取模型各发一次 `askOnce(..., { bare: true, maxTokens: 16, model: m })`，

@@ -3123,6 +3123,18 @@ try {
   await page.locator('[data-a=confirmok]').click();
   await page.waitForFunction(() => ![...document.querySelectorAll('[name=s_apiprofile] option')].some(o => o.textContent.includes('冒烟配置')));
 
+  // 0.37.0：并发数设置收敛 1–5 并持久化；审查自适应预算不再固定 12000
+  await page.locator('[name=s_conc]').fill('3');
+  await page.locator('[name=s_conc]').press('Tab');
+  await page.waitForFunction(() => settings.st_worldbook_editor.aiConcurrency === 3);
+  await page.locator('[name=s_conc]').fill('9');
+  await page.locator('[name=s_conc]').press('Tab');
+  await page.waitForFunction(() => settings.st_worldbook_editor.aiConcurrency === 5, '越界值应收敛到 5');
+  await page.locator('[name=s_conc]').fill('2');
+  await page.locator('[name=s_conc]').press('Tab');
+  await page.waitForFunction(() => settings.st_worldbook_editor.aiConcurrency === 2);
+
+
   assert.deepEqual(errors,[]);
   console.log('Browser smoke passed: standard entry, migration, helper bridge, AI prompts/parse/apply, read-only audit report + conflict fix, tool_calls fallback, tabs, desktop/mobile, host modal, layout, custom presets, lifecycle.');
 } finally {

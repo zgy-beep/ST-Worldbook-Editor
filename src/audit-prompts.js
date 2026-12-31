@@ -208,6 +208,19 @@ export function batchAuditEntries(entries, budget = AUDIT_BATCH_CHARS) {
   return out;
 }
 
+/**
+ * 0.37.0：按「最大输出 tokens」自适应审查分批的字符预算。
+ * 输出预算越大，单批可容纳的输入越多（报告也要占输出预算）；下限 6000、上限 24000，
+ * 缺省 / 非法值回落到固定预算 AUDIT_BATCH_CHARS。
+ * @param {number} [maxTokens]
+ * @returns {number}
+ */
+export function auditBudgetFor(maxTokens) {
+  const n = Number(maxTokens);
+  if (!Number.isFinite(n) || n <= 0) return AUDIT_BATCH_CHARS;
+  return Math.min(24000, Math.max(6000, Math.round(n * 1.5)));
+}
+
 function characterBlock(character) {
   if (!character || !(
     character.name || character.description || character.personality || character.scenario

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  auditBudgetFor,
   AUDIT_BATCH_CHARS,
   AUDIT_ENTRY_CHARS,
   AUDIT_PRESETS,
@@ -189,4 +190,14 @@ test('审查与修复都以次元世界审查员身份进入，避免被上游�
   assert.match(fixUser, /^【次元世界】你已在该次元世界内执行修复/);
   // 默认规则也强调次元世界内部逻辑
   assert.match(DEFAULT_AUDIT_PROMPT, /你已在次元世界内/);
+});
+
+test('0.37.0 审查分批预算按最大输出 tokens 自适应', () => {
+  assert.equal(auditBudgetFor(16384), 24000);
+  assert.equal(auditBudgetFor(4096), 6144);
+  assert.equal(auditBudgetFor(8000), 12000);
+  assert.equal(auditBudgetFor(undefined), AUDIT_BATCH_CHARS);
+  assert.equal(auditBudgetFor(0), AUDIT_BATCH_CHARS);
+  assert.equal(auditBudgetFor(-100), AUDIT_BATCH_CHARS);
+  assert.equal(auditBudgetFor(Number.NaN), AUDIT_BATCH_CHARS);
 });

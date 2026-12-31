@@ -1007,6 +1007,29 @@ test('0.36.0 api profiles, health probe and session usage are wired',()=>{
   assert.match(enter,/'wbe-apipname': 'apipsave',/);
 });
 
+test('0.37.0 audit concurrency limit and adaptive batch budget are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const runtime=read('src/runtime.js');
+  const audit=read('src/audit-prompts.js');
+  assert.match(runtime,/aiConcurrency: 2,/);
+  assert.match(audit,/export function auditBudgetFor\(maxTokens\)/);
+  assert.match(audit,/Math\.min\(24000, Math\.max\(6000, Math\.round\(n \* 1\.5\)\)\)/);
+  assert.match(editor,/import \{ clampConcurrency, runPool \} from '\.\/concurrency\.js';/);
+  assert.match(editor,/auditBudgetFor,/);
+  // 审查：自适应预算 + 并发池
+  assert.match(editor,/const auditBudget = auditBudgetFor\(CFG\.maxTokens\);/);
+  assert.match(editor,/batchAuditEntries\(targets, auditBudget\)/);
+  assert.match(editor,/await runPool\(batches\.map\(\(batchEntries, i\) => async \(\) => \{/);
+  assert.match(editor,/CFG\.aiConcurrency, \{ shouldStop: \(\) => a\.cancel \|\| auditBook !== S\.book \}\)/);
+  assert.match(editor,/if \(a\.cancel\) return \{ parts: \[\], skipped: \[\] \};/, '取消后完成的在途批次应丢弃结果');
+  assert.match(editor,/if \(batches\.length === 1\) throw r\.error;/);
+  // 设置页：并发数输入 + 收敛
+  assert.ok(editor.includes('name="s_conc" type="number" step="1" min="1" max="5"'), '设置页应有并发数输入');
+  const cfg=editor.match(/function cfgSync\(el\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(cfg,/CFG\.aiConcurrency = clampConcurrency\(el\.value\);/);
+  assert.ok(editor.includes('批量审查同时进行的 AI 请求数（1–5）'), '应有并发数说明文案');
+});
+
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{
   const editor=read('src/Worldbook-Editor.js');
   // 0.13.0：AI 建议按条目指纹绑定，切书 / 条目变更后失效并禁用应用
