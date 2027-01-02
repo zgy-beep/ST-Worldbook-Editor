@@ -1,0 +1,13 @@
+# 行尾治理：仓库内统一 LF，检出由 git 按平台转换（core.autocrlf）。
+# 背景：编辑工具曾把个别文件在 LF/CRLF 间整体翻转，制造整文件级 diff 噪音（见 0.39.1 前后提交）。
+* text=auto
+
+# 二进制豁免（不转行尾、不 diff）
+*.png binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+
+# bash 脚本强制 LF（CRLF 会导致 shebang 失效）
+.githooks/* eol=lf
+*.sh eol=lf
