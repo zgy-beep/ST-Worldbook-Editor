@@ -1082,6 +1082,11 @@ test('0.39.0 report diff and entry snapshot history are wired',()=>{
   const toolAcc=editor.match(/id="wbe-acc-snaps"[\s\S]*?wbe-acc-health/)?.[0] || '';
   assert.ok(toolAcc.includes('wbe-snaplist') && toolAcc.includes('条目快照历史'), '工具页应有快照历史折叠卡');
   assert.match(editor,/renderSnaps\(\);/);
+
+  // 孤儿快照：来源书不在列表内 → 「来源书已删除」标记 + 禁用回滚（renderSnaps 与 snapback 双保险）
+  assert.match(editor,/const knownBooks = Array\.isArray\(S\.books\) \? S\.books : \[\];/);
+  assert.ok(editor.includes('<span class="nvui-badge is-warn">来源书已删除</span>'), '孤儿快照应有删除标记徽标');
+  assert.match(editor,/if \(Array\.isArray\(S\.books\) && S\.books\.length > 0 && !S\.books\.includes\(snap\.book\)\)/);
 });
 
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{

@@ -1809,12 +1809,19 @@ ${GUIDE}
     const list = sanitizeEntrySnapshots(CFG.entrySnapshots);
     const el = $('#wbe-snaplist', root);
     if (el.length) {
+      // 书列表未加载完成时不判孤儿，避免误标；已加载后不在列表内的来源书视为已删除
+      const knownBooks = Array.isArray(S.books) ? S.books : [];
       el.html(list.length ? list.map(snap => {
         const names = snap.entries.map(entry => entry.name || ('#' + entry.uid)).join('、');
+        const orphan = knownBooks.length > 0 && !knownBooks.includes(snap.book);
+        const crossBook = snap.book !== S.book;
+        const disableReason = orphan
+          ? '来源世界书已删除，无法回滚'
+          : (crossBook ? '快照来自其他世界书' : '');
         return `<div class="wbe-card wbe-mt-1">
-          <div class="wbe-ln"><b>${esc(new Date(snap.at).toLocaleString())}</b> <span class="nvui-badge is-info">${esc(snap.source || '来源未知')}</span> <span class="nvui-hint">${esc(snap.book)} · ${snap.entries.length} 条</span></div>
+          <div class="wbe-ln"><b>${esc(new Date(snap.at).toLocaleString())}</b> <span class="nvui-badge is-info">${esc(snap.source || '来源未知')}</span>${orphan ? '<span class="nvui-badge is-warn">来源书已删除</span>' : ''} <span class="nvui-hint">${esc(snap.book)} · ${snap.entries.length} 条</span></div>
           <div class="wbe-ln nvui-hint">${esc(names.length > 80 ? names.slice(0, 80) + '…' : names)}</div>
-          <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-ghost" data-a="snapback" data-k="${esc(snap.id)}"${snap.book === S.book ? '' : ' disabled title="快照来自其他世界书"'}}>回滚</button></div>
+          <div class="wbe-bar"><button type="button" class="nvui-btn is-sm is-ghost" data-a="snapback" data-k="${esc(snap.id)}"${disableReason ? ` disabled title="${esc(disableReason)}"` : ''}>回滚</button></div>
         </div>`;
       }).join('') : '<p class="nvui-hint">还没有快照。AI 批量修改或审查修复应用时会自动保存。</p>');
     }
@@ -4384,6 +4391,10 @@ ${GUIDE}
       const id = el?.attr ? el.attr('data-k') : el?.dataset?.k;
       const snap = sanitizeEntrySnapshots(CFG.entrySnapshots).find(item => item.id === id);
       if (!snap) return toast.warning('快照不存在或已被清理');
+      // 防御：来源书已从磁盘删除时禁止回滚（列表按钮已禁用，这里兜底直接调用/旧 DOM 的路径）
+      if (Array.isArray(S.books) && S.books.length > 0 && !S.books.includes(snap.book)) {
+        return toast.warning('快照的来源世界书已删除，无法回滚；可在快照列表清空这些快照');
+      }
       if (snap.book !== S.book) return toast.warning('快照来自其他世界书，请先切换后再回滚');
       const patches = buildRollbackPatches(snap).map(item => {
         const entry = S.entries.find(candidate => String(candidate.uid) === String(item.uid));
