@@ -72,7 +72,7 @@ npm run test:browser
 
 ### 实机验收（npm run test:live，可选，不在门禁内）
 
-`test/live-acceptance.mjs` 驱动**真实 ST + 真实中转 AI** 跑 17 个场景（0.36–0.39 的 P0/P1 功能 +
+`test/live-acceptance.mjs` 驱动**真实 ST + 真实中转 AI** 跑 18 个场景（0.36–0.39 的 P0/P1 功能 +
 `aigo` locator 点击回归）。与 `test:browser`（本地 fixture，无真实请求）互补，专捕「单元/冒烟全绿但实机静默失效」的缺陷
 （0.39.1 的两个缺陷即由此发现）。前置与代价：
 
@@ -399,7 +399,7 @@ npm run test:browser
   `snapback` 确认条内嵌恢复明细（`fieldLabel` 映射 + 每条目字段清单）；diffBar 新增 / 已解决行带 `jumpBtn`（`compareAuditReports` 的 `light.uids[0]` 复用 `goto`）。
   测试：ui-contract 0.40.0 守卫（232 项）、冒烟「勾选后探针仅 1 次请求且对当前模型」；变异验证（忽略开关 → fail 2）。
   **测试坑**：checkbox 在 Kit 折叠条内 Playwright 判 hidden，冒烟用 DOM 设值 + change 事件；守卫别断言弱字符串（同一文案会在其他分支出现，断言徽标 HTML）。
-- **实机验收修复（0.39.1，2026-12-31）**：统一实机验收（真实 ST + 真实中转，Playwright 驱动 17 场景）发现两个静默失效缺陷——
+- **实机验收修复（0.39.1，2026-12-31）**：统一实机验收（真实 ST + 真实中转，Playwright 驱动 18 场景）发现两个静默失效缺陷——
   `runTest` 把 probe 文本字符串当工具状态读（`t.depth`/`t.rec` 恒 `undefined`，扫描深度与递归从未生效，改为读 `S.tool`）；
   `runAudit` 开始时 `clearSavedAudit()` 清掉上一份留存，导致 `persistAudit` 的 `prevSaved` 恒为 null、「对比上次」永不渲染（移到取消分支，正常完成靠 `persistAudit` 覆盖）。
   守卫同步更新（0.38.0 断言改读 `S.tool`；runAudit 开始断言不清留存）；测试总数 231 不变，冒烟与实机复验通过。

@@ -262,10 +262,33 @@ try {
       n => n > 0, { label: '拉取模型列表', tries: 20, gapMs: 1000 });
     const models = await page.evaluate(() => SillyTavern.getContext().extensionSettings.st_worldbook_editor.models || []);
     console.log(`    模型列表 ${models.length} 个，当前模型：${(await cfg(page)).model}`);
+    // 0.40.0：先勾选「只测当前模型」→ 探针只发 1 次请求（对当前模型）
+    await page.evaluate(() => {
+      const el = document.querySelector('[name=s_probeone]');
+      if (!el) throw new Error('未找到 s_probeone 开关');
+      el.checked = true;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     await ensureAccordion(page, '#wbe-acc-api');
     await domClickUntil(page, '[data-a=apiprobe]',
       () => /检测中|可用|鉴权|失败|配额/.test(document.querySelector('#wbe-probeout')?.textContent || ''),
-      { timeoutMs: 30000, label: '探针' });
+      { timeoutMs: 30000, label: '探针(只测当前)' });
+    await page.waitForFunction(() => !/检测中/.test(document.querySelector('#wbe-probeout')?.textContent || ''), null, { timeout: 120000 });
+    const oneOut = await page.evaluate(() => document.querySelector('#wbe-probeout')?.textContent || '');
+    console.log('    只测当前模型输出：', oneOut.slice(0, 120));
+    const oneLines = (oneOut.match(/可用（|鉴权失败|配额|失败/g) || []).length;
+    if (oneLines !== 1) throw new Error('只测当前模型应有 1 条结果，实际 ' + oneLines + '：' + oneOut.slice(0, 120));
+    const curModel = (await cfg(page)).model;
+    if (!oneOut.includes(curModel)) throw new Error('只测当前模型未探测当前模型 ' + curModel + '：' + oneOut.slice(0, 120));
+    // 取消勾选，恢复全量探测（后续断言依赖多模型结果）
+    await page.evaluate(() => {
+      const el = document.querySelector('[name=s_probeone]');
+      el.checked = false;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await domClickUntil(page, '[data-a=apiprobe]',
+      () => /检测中|可用|鉴权|失败|配额/.test(document.querySelector('#wbe-probeout')?.textContent || ''),
+      { timeoutMs: 30000, label: '探针(全量)' });
     await page.waitForFunction(() => /检测中/.test(document.querySelector('#wbe-probeout')?.textContent || ''), null, { timeout: 10000 });
     await page.waitForFunction(() => !/检测中/.test(document.querySelector('#wbe-probeout')?.textContent || ''), null, { timeout: 180000 });
     const out = await page.locator('#wbe-probeout').textContent();
@@ -418,6 +441,9 @@ try {
     await page.waitForFunction(() => !!document.querySelector('[data-a=confirmok]'), null, { timeout: 5000 });
     const confirmText = await page.locator('#wbe-inline-confirm').textContent();
     console.log('    确认条：', confirmText.slice(0, 120));
+    // 0.40.0：确认条应内嵌恢复明细（每个条目的字段清单）
+    if (!/将恢复：/.test(confirmText)) throw new Error('确认条缺少恢复明细：' + confirmText.slice(0, 120));
+    if (!/（内容）/.test(confirmText)) throw new Error('确认条缺少字段标注：' + confirmText.slice(0, 160));
     await page.locator('[data-a=confirmok]').click();
     await thPoll(page,
       async ({ TEMP_BOOK, expected }) => {
@@ -438,7 +464,23 @@ try {
     console.log('    回滚后快照份数：' + (await cfg(page)).entrySnapshots.length);
   });
 
+  await step('0.40.0 孤儿快照：删书后标记「来源书已删除」并禁用回滚', async () => {
+    await clickTab(page, 'entries');
+    await page.locator('[data-a=delbook]').click();
+    await page.waitForFunction(() => !!document.querySelector('[data-a=confirmok]'), null, { timeout: 5000 });
+    await page.locator('[data-a=confirmok]').click();
+    await page.waitForFunction(book => ![...document.querySelectorAll('#wbe-book option')].some(o => o.value === book), TEMP_BOOK, { timeout: 20000 });
+    // 书已删：快照引用的来源书不在列表内 → 徽标 + 回滚禁用
+    await clickTab(page, 'tool');
+    await ensureAccordion(page, '#wbe-acc-snaps');
+    await page.waitForFunction(() => /来源书已删除/.test(document.querySelector('#wbe-snaplist')?.textContent || ''), null, { timeout: 15000 });
+    const disabled = await page.evaluate(() => document.querySelector('[data-a=snapback]')?.disabled);
+    if (disabled !== true) throw new Error('孤儿快照回滚按钮未禁用');
+    console.log('    孤儿快照徽标与禁用验证通过');
+  });
+
   await step('0.39.0 snapclear 清空快照', async () => {
+
     await domClickUntil(page, '[data-a=snapclear]',
       () => !!document.querySelector('[data-a=confirmok]'),
       { timeoutMs: 15000, gapMs: 1000, label: 'snapclear' });
@@ -450,15 +492,10 @@ try {
   });
 
   // —— 清理：删除临时书、切回用户真实书 ——
-  await step('清理：插件 delbook 删除临时书 + 切回真实书', async () => {
-    await clickTab(page, 'entries');
-    await page.locator('[data-a=delbook]').click();
-    await page.waitForFunction(() => !!document.querySelector('[data-a=confirmok]'), null, { timeout: 5000 });
-    await page.locator('[data-a=confirmok]').click();
-    await page.waitForFunction(book => ![...document.querySelectorAll('#wbe-book option')].some(o => o.value === book), TEMP_BOOK, { timeout: 20000 });
+  await step('清理：切回用户真实世界书', async () => {
     await thPoll(page,
       async book => !(await (globalThis.TavernHelper || globalThis.getTavernHelper()).getWorldbookNames()).includes(book),
-      ok => ok === true, { label: '临时书从磁盘删除', arg: TEMP_BOOK });
+      ok => ok === true, { label: '临时书已从磁盘删除', arg: TEMP_BOOK });
     await page.selectOption('#wbe-book', REAL_BOOK).catch(() => {});
   });
 

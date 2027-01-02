@@ -3162,6 +3162,28 @@ try {
   assert.match(snapList, /回滚/, '快照应提供回滚按钮');
   const snapCount = await page.evaluate(() => settings.st_worldbook_editor.entrySnapshots.length);
   assert.ok(snapCount >= 2, `应至少有 2 份快照，实际 ${snapCount}`);
+  // 0.40.0：孤儿快照（来源书不在书列表）→「来源书已删除」徽标 + 回滚禁用
+  await page.evaluate(() => {
+    const cfg = settings.st_worldbook_editor;
+    cfg.entrySnapshots.unshift({ id: 'ghost-1', at: Date.now(), book: '不存在的幽灵书', source: '审查修复', entries: [{ uid: 100, name: '幽灵条目', content: 'x' }] });
+  });
+  await clickTab('entries');
+  await clickTab('tool');
+  await page.waitForFunction(() => /来源书已删除/.test(document.querySelector('#wbe-snaplist')?.textContent || ''), null, { timeout: 5000 });
+  const ghostSnap = await page.evaluate(() => ({
+    disabled: document.querySelector('[data-a=snapback]')?.disabled,
+    title: document.querySelector('[data-a=snapback]')?.title || '',
+  }));
+  assert.equal(ghostSnap.disabled, true, '孤儿快照回滚按钮应禁用');
+  assert.match(ghostSnap.title, /来源世界书已删除/, '禁用原因应标注来源书已删除');
+  // 0.40.0：回滚确认条内嵌恢复明细（点可用的快照）
+  await page.evaluate(() => { const b = [...document.querySelectorAll('[data-a=snapback]')].find(x => !x.disabled); if (!b) throw new Error('没有可用的快照回滚按钮'); b.click(); });
+  await page.waitForFunction(() => !!document.querySelector('[data-a=confirmok]'), null, { timeout: 5000 });
+  const snapConfirm = await page.locator('#wbe-inline-confirm').textContent();
+  assert.match(snapConfirm, /将恢复：/, '确认条应内嵌恢复明细');
+  assert.match(snapConfirm, /将恢复：.+（.+内容/, '恢复明细应标注字段');
+  await page.locator('[data-a=confirmcancel]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-a=confirmok]'), null, { timeout: 5000 });
   await page.locator('[data-a=snapclear]').click();
   await page.waitForFunction(() => !!document.querySelector('[data-a=confirmok]'));
   await page.locator('[data-a=confirmok]').click();
