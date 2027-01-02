@@ -33,6 +33,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maxTokens: 16384,
   // 0.37.0：批量审查同时进行的 AI 请求数（1–5）；429 / 5xx 在 askOnce 里已有退避重试
   aiConcurrency: 2,
+  // 0.40.0：健康探针只测当前模型（不遍历已拉取的模型列表，省 token）
+  probeOnlyCurrent: false,
   style: '',
   presets: [],
   sort: '',

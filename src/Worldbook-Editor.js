@@ -1520,8 +1520,9 @@ ${GUIDE}
             <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipapply">应用</button>
             <button type="button" class="nvui-btn is-sm is-ghost" data-a="apipdel">删除</button>
             <button type="button" class="nvui-btn is-sm is-secondary" data-a="apiprobe">${ico('fa-heart-pulse')}检测模型可用性</button>
+            <label class="wbe-mini"><input type="checkbox" name="s_probeone"${c.probeOnlyCurrent ? ' checked' : ''}><span>只测当前模型</span></label>
           </div>
-          <p class="nvui-hint">接口配置保存接口地址 / API Key / 模型，可一键切换；含 Key，不进「配置备份」。检测会对前 10 个模型各发送一次 1-token 真实请求。</p>
+          <p class="nvui-hint">接口配置保存接口地址 / API Key / 模型，可一键切换；含 Key，不进「配置备份」。检测会对前 10 个模型各发送一次 1-token 真实请求；勾选「只测当前模型」则只发 1 次。</p>
           <p class="nvui-hint" id="wbe-apisum"></p>
           <div id="wbe-probeout"></div>
           ${row('温度', `<input class="nvui-input is-number" name="s_temp" type="number" step="0.1" min="0" max="2" value="${esc(c.temp)}">`)}
@@ -1648,6 +1649,9 @@ ${GUIDE}
     } else if (n === 's_conc') {
       // 批量审查并发数：收敛到 1–5，防手填越界
       CFG.aiConcurrency = clampConcurrency(el.value);
+    } else if (n === 's_probeone') {
+      // 健康探针只测当前模型（0.40.0）：避免全量探测的 token 开销
+      CFG.probeOnlyCurrent = el.checked;
     } else if (n === 's_style') { CFG.style = el.value; $('#wbe-stylesum', root).text(el.value.trim() ? '已设置' : '未设置'); }
     else {
       CFG[{ s_apiurl: 'apiurl', s_key: 'key', s_model: 'model', s_temp: 'temp', s_max: 'maxTokens' }[n]] = el.type === 'number' ? +el.value : el.value.trim();
@@ -2056,6 +2060,10 @@ ${GUIDE}
       : '未发现矛盾';
     const staleBar = stale.stale
       ? `<div class="nvui-alert is-danger wbe-mt-2"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>审查结果已失效：${esc(stale.reason)}。失效报告不能发起修复，请重新审查。</span><button type="button" class="nvui-btn is-sm is-secondary" data-a="auditgo">重新审查</button></div>`
+      : '';
+    // 0.40.0：对比条目可跳转到涉及的条目（取第一个 uid；条目不在当前书时 goto 有兜底提示）
+    const jumpBtn = c => Array.isArray(c.uids) && c.uids.length
+      ? `<button type="button" class="nvui-btn is-sm is-ghost" data-a="goto" data-u="${esc(c.uids[0])}">跳转</button>`
       : '';
     const diffBar = a.diff && (a.diff.added.length || a.diff.resolved.length)
       ? `<details class="wbe-mt-2"><summary class="nvui-hint"><span class="nvui-badge is-info">对比上次</span> 新增 ${a.diff.added.length} · 已解决 ${a.diff.resolved.length} · 仍在 ${a.diff.keptCount}</summary>`
@@ -4344,11 +4352,13 @@ ${GUIDE}
       });
     },
     async apiprobe(el) {
-      const models = (CFG.models || []).slice(0, 10);
+      // 0.40.0：勾选「只测当前模型」时只发 1 次请求，避免全量探测的 token 开销
+      const pool = CFG.probeOnlyCurrent ? [] : (CFG.models || []).slice(0, 10);
+      const ordered = [CFG.model, ...pool.filter(m => m !== CFG.model)].filter(Boolean).slice(0, CFG.probeOnlyCurrent ? 1 : 10);
       const out = $('#wbe-probeout', root);
-      if (!models.length) return toast.warning('先「拉取模型列表」再检测');
-      // 当前模型排最前，随后按列表顺序；每个模型一次 1-token 真实请求
-      const ordered = [CFG.model, ...models.filter(m => m !== CFG.model)].filter(Boolean).slice(0, 10);
+      if (!ordered.length) {
+        return toast.warning(CFG.probeOnlyCurrent && !CFG.model ? '先在「模型」里填当前模型名再检测' : '先「拉取模型列表」再检测');
+      }
       el.prop('disabled', true);
       out.html(`<div class="wbe-card"><p class="nvui-hint wbe-my-1"><span class="nvui-spinner" aria-hidden="true"></span> 检测中（0/${ordered.length}）…</p></div>`);
       const rows = [];
@@ -4406,7 +4416,15 @@ ${GUIDE}
         return Object.keys(ch).length ? patch(entry, ch) : null;
       }).filter(Boolean);
       if (!patches.length) return toast.warning('快照涉及的条目已不存在');
-      confirmInline(`回滚 ${patches.length} 个条目到 ${new Date(snap.at).toLocaleString()} 的快照值？（可撤销）`, { confirmText: '回滚' }).then(async ok => {
+      // 0.40.0：确认前展示恢复明细（每个条目将恢复哪些字段），先看清楚再确认
+      const fieldLabel = { name: '标题', content: '内容', key: '关键词' };
+      const detail = patches.map(item => {
+        const entry = S.entries.find(candidate => String(candidate.uid) === String(item.uid));
+        const label = (item && item.name) || (entry ? A.name(entry) : '') || ('#' + (item && item.uid));
+        const fields = ['name', 'content', 'key'].filter(f => item && item[f] !== undefined).map(f => fieldLabel[f]).join('、');
+        return `${label}（${fields || '无字段变化'}）`;
+      }).join('、');
+      confirmInline(`回滚 ${patches.length} 个条目到 ${new Date(snap.at).toLocaleString()} 的快照值？将恢复：${detail}（可撤销）`, { confirmText: '回滚' }).then(async ok => {
         if (!ok) return;
         await act(`已回滚 ${patches.length} 个条目（快照 ${snap.source || ''}）`, () => apiSetEntries(S.book, patches));
         logAI.info('条目快照已回滚', { book: snap.book, entries: patches.length, at: snap.at });

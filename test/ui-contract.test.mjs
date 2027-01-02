@@ -988,7 +988,7 @@ test('0.36.0 api profiles, health probe and session usage are wired',()=>{
   // 健康探针：bare 探测 + 分类
   const probe=editor.match(/async apiprobe\(el\) \{[\s\S]*?\n    \},/)?.[0] || '';
   assert.match(probe,/askOnce\('你是探测助手。', '只回复：OK', \{ bare: true, maxTokens: 16, model: m \}\)/);
-  assert.match(probe,/\[CFG\.model, \.\.\.models\.filter\(m => m !== CFG\.model\)\]\.filter\(Boolean\)\.slice\(0, 10\)/);
+  assert.match(probe,/const ordered = \[CFG\.model, \.\.\.pool\.filter\(m => m !== CFG\.model\)\]\.filter\(Boolean\)\.slice\(0, CFG\.probeOnlyCurrent \? 1 : 10\)/);
   for(const label of ['鉴权失败','配额 / 余额不足','上游不可用','失败']) assert.ok(probe.includes(label),'探针缺少分类 '+label);
   assert.match(probe,/finally \{ el\.prop\('disabled', false\); \}/);
   // ask 支持 bare / model / 用量统计
@@ -1087,6 +1087,23 @@ test('0.39.0 report diff and entry snapshot history are wired',()=>{
   assert.match(editor,/const knownBooks = Array\.isArray\(S\.books\) \? S\.books : \[\];/);
   assert.ok(editor.includes('<span class="nvui-badge is-warn">来源书已删除</span>'), '孤儿快照应有删除标记徽标');
   assert.match(editor,/if \(Array\.isArray\(S\.books\) && S\.books\.length > 0 && !S\.books\.includes\(snap\.book\)\)/);
+
+test('0.40.0 probe only-current, snapback preview and diff jump are wired',()=>{
+  const editor=read('src/Worldbook-Editor.js');
+  const runtime=read('src/runtime.js');
+  assert.match(runtime,/probeOnlyCurrent: false,/);
+  assert.match(editor,/name="s_probeone"\$\{c\.probeOnlyCurrent \? ' checked' : ''\}/);
+  assert.match(editor,/else if \(n === 's_probeone'\) \{/);
+  assert.match(editor,/CFG\.probeOnlyCurrent = el\.checked;/);
+  assert.match(editor,/const pool = CFG\.probeOnlyCurrent \? \[\] : \(CFG\.models \|\| \[\]\)\.slice\(0, 10\);/);
+  assert.match(editor,/CFG\.probeOnlyCurrent && !CFG\.model/);
+  // 快照回滚确认条内嵌恢复明细
+  assert.match(editor,/将恢复：\$\{detail\}/);
+  assert.match(editor,/const fieldLabel = \{ name: '标题', content: '内容', key: '关键词' \};/);
+  // 报告对比条目可跳转（复用 goto，取第一个 uid）
+  assert.match(editor,/const jumpBtn = c => Array\.isArray\(c\.uids\) && c\.uids\.length/);
+  assert.match(editor,/data-a="goto" data-u="\$\{esc\(c\.uids\[0\]\)\}"/);
+});
 });
 
 test('AI suggestions and cross-book undo are guarded by fingerprints and confirmation',()=>{

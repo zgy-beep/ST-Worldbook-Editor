@@ -3115,6 +3115,15 @@ try {
   assert.ok(probeCalls.every(c => !c.ordered_prompts.some(p => p.content.includes('理解并接受'))), '探测请求不带破限层（bare）');
   assert.ok(new Set(probeCalls.map(c => c.custom_api?.model)).size === 3, '应逐个探测不同模型');
   assert.match(await page.locator('#wbe-apisum').textContent(), /失败 \d+/, '失败请求应计入会话用量');
+  // 0.40.0：勾选「只测当前模型」后探针只发 1 次请求（对当前模型）
+  await page.evaluate(() => { const el = document.querySelector('[name=s_probeone]'); el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); });
+  const callsBeforeOne = await page.evaluate(() => calls.length);
+  await page.evaluate(() => { const b = [...document.querySelectorAll('#wbe-acc-api button')].find(x => x.textContent.includes('检测模型可用性')); b.click(); });
+  await page.waitForFunction(() => !/检测中/.test(document.querySelector('#wbe-probeout')?.textContent || ''), null, { timeout: 30000 });
+  const oneCall = await page.evaluate(n => calls.slice(n), callsBeforeOne);
+  assert.equal(oneCall.length, 1, '只测当前模型应只发 1 次请求');
+  assert.equal(oneCall[0].custom_api?.model, await page.evaluate(() => settings.st_worldbook_editor.model), '应探测当前模型');
+  await page.evaluate(() => { const el = document.querySelector('[name=s_probeone]'); el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); });
   // 删除 Profile：内联确认后下拉条目消失
   await page.locator('[name=s_apiprofile]').selectOption(profileId);
   await page.locator('[data-a=apipdel]').click();
