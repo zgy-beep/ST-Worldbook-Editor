@@ -70,6 +70,19 @@ npm run test:browser
 本机 SillyTavern 在 `T:/Github/SillyTavern/APP/SillyTavern`（1.19.0），
 扩展通过 **Junction** 软链到 `public/scripts/extensions/third-party/ST-Worldbook-Editor` 才能实跑。
 
+### 实机验收（npm run test:live，可选，不在门禁内）
+
+`test/live-acceptance.mjs` 驱动**真实 ST + 真实中转 AI** 跑 17 个场景（0.36–0.39 的 P0/P1 功能 +
+`aigo` locator 点击回归）。与 `test:browser`（本地 fixture，无真实请求）互补，专捕「单元/冒烟全绿但实机静默失效」的缺陷
+（0.39.1 的两个缺陷即由此发现）。前置与代价：
+
+- ST 实例在线（默认 `http://127.0.0.1:8000`，经 Junction 加载插件）、扩展设置里已配置可用的中转 API；
+- 同样需要 `PLAYWRIGHT_MODULE_PATH` / `CHROME_PATH` 环境变量；
+- 会创建并删除临时世界书 `wbe-acceptance-temp`，产生少量真实 AI 调用（两轮审查 + 一次 AI 生成 + 探针若干）；
+  **不要在用户正在使用 ST 时运行**（会写共享的 `settings.json`）。
+- 已知环境怪癖记录在脚本头注释：Kit 折叠条内元素 Playwright 判 hidden（DOM 点击 + 效果验证）、
+  TavernHelper 文件操作延迟一致（轮询确认）、设置页重渲染使旧节点脱离 DOM、TH 新接口条目为 `strategy`/`position` 嵌套格式。
+
 ## 改代码前必须知道的硬约束
 
 这些不是风格偏好，是**测试会直接断言**的，违反了 CI/本地测试立刻红：
